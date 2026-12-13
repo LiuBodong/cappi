@@ -277,11 +277,34 @@ func run() error {
 				BranchSummary:  cfg.BranchSummary,
 				Models:         tuiModelChoices(modelChoices),
 				SwitchModel:    switchModel,
-				Agent:          ag,
-				Skills:         skills.Skills,
-				Agents:         instructions,
-				Diagnostics:    diagnostics,
-				Reload:         reload,
+				SetDefaultModel: func(selector string) error {
+					if models == nil {
+						return errors.New("no model catalog")
+					}
+					resolved, err := resolveSelector(models, selector, baseURL)
+					if err != nil {
+						return err
+					}
+					canonical := resolved.Provider + "/" + resolved.ModelID
+					if err := config.SaveDefaultModel(home, canonical); err != nil {
+						return err
+					}
+					models.Default = canonical
+					return nil
+				},
+				SetDefaultThinking: func(level string) error {
+					if err := config.SaveThinkingLevel(home, level); err != nil {
+						return err
+					}
+					// 之后切换模型时 SetModel 会用这个值重置思考等级。
+					cfg.ThinkingLevel = level
+					return nil
+				},
+				Agent:       ag,
+				Skills:      skills.Skills,
+				Agents:      instructions,
+				Diagnostics: diagnostics,
+				Reload:      reload,
 			}
 
 			if printMode {

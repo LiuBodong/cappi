@@ -45,24 +45,26 @@ type ReloadResult struct {
 }
 
 type Config struct {
-	Version        string
-	Model          string
-	Provider       string
-	Cwd            string
-	Home           string
-	UserHome       string
-	ContextWindow  int
-	SupportsImages bool
-	Cost           config.ModelCost
-	UI             config.TUIConfig
-	BranchSummary  config.BranchSummary
-	Models         []ModelChoice
-	SwitchModel    func(selector string) (ModelInfo, error)
-	Agent          *agent.Agent
-	Skills         []prompt.Skill
-	Agents         []prompt.ProjectInstructions
-	Diagnostics    []string
-	Reload         func() ReloadResult
+	Version            string
+	Model              string
+	Provider           string
+	Cwd                string
+	Home               string
+	UserHome           string
+	ContextWindow      int
+	SupportsImages     bool
+	Cost               config.ModelCost
+	UI                 config.TUIConfig
+	BranchSummary      config.BranchSummary
+	Models             []ModelChoice
+	SwitchModel        func(selector string) (ModelInfo, error)
+	SetDefaultModel    func(selector string) error
+	SetDefaultThinking func(level string) error
+	Agent              *agent.Agent
+	Skills             []prompt.Skill
+	Agents             []prompt.ProjectInstructions
+	Diagnostics        []string
+	Reload             func() ReloadResult
 }
 
 type Model struct {

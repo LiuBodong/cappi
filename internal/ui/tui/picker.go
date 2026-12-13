@@ -10,11 +10,13 @@ type pickerItem struct {
 	label    string
 	desc     string
 	keywords string
+	current  bool
 	value    any
 }
 
 type picker struct {
 	title    string
+	hint     string
 	items    []pickerItem
 	filtered []pickerItem
 	index    int
@@ -55,9 +57,43 @@ func (p *picker) refilter() {
 	}
 }
 
+// pickerLine 渲染一行：当前生效项用对勾标记。
+// styled 为 false 时返回纯文本，供选中行整体套背景色。
+func (m *Model) pickerLine(item pickerItem, styled bool) string {
+	marker := "  "
+	if item.current {
+		marker = m.glyphs.Done + " "
+		if styled {
+			marker = m.theme.Green.Render(m.glyphs.Done) + " "
+		}
+	}
+	line := " " + marker + item.label
+	if item.desc != "" {
+		if styled {
+			line += "  " + m.theme.Dim.Render(item.desc)
+		} else {
+			line += "  " + item.desc
+		}
+	}
+	return line
+}
+
+// selectCurrent 把光标放在当前生效项上，打开面板时不用先找自己。
+func (p *picker) selectCurrent() {
+	for i, item := range p.filtered {
+		if item.current {
+			p.index = i
+			return
+		}
+	}
+}
+
 func (p *picker) view(m *Model) string {
 	var b strings.Builder
 	b.WriteString(m.theme.Accent.Bold(true).Render(" " + p.title))
+	if p.hint != "" && m.contentWidth() >= 32 {
+		b.WriteString(m.theme.Dim.Render("  " + p.hint))
+	}
 	if p.query != "" {
 		b.WriteString(m.theme.Dim.Render("  过滤: " + p.query))
 	}
@@ -77,19 +113,12 @@ func (p *picker) view(m *Model) string {
 	}
 	for i := 0; i < count; i++ {
 		item := p.filtered[start+i]
-		line := " " + item.label
-		if item.desc != "" {
-			line += "  " + item.desc
-		}
+		line := m.pickerLine(item, false)
 		b.WriteString("\n")
 		if start+i == p.index {
 			b.WriteString(m.theme.SelectedBg.Inherit(m.theme.Text).Width(m.contentWidth()-2).Padding(0, 1).Render(line))
 		} else {
-			plain := " " + item.label
-			if item.desc != "" {
-				plain += "  " + m.theme.Dim.Render(item.desc)
-			}
-			b.WriteString(m.theme.Text.Render(plain))
+			b.WriteString(m.pickerLine(item, true))
 		}
 	}
 	return b.String()

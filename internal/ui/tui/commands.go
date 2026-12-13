@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -101,35 +102,74 @@ func (m *Model) cmdModel(args string) tea.Cmd {
 		m.addNotice("no models")
 		return nil
 	}
+	current := m.cfg.Model
+	if m.cfg.Provider != "" {
+		current = m.cfg.Provider + "/" + m.cfg.Model
+	}
 	items := make([]pickerItem, 0, len(m.cfg.Models))
 	for _, choice := range m.cfg.Models {
 		items = append(items, pickerItem{
-			label: choice.Selector,
-			desc:  choice.Name,
-			value: choice.Selector,
+			label:   choice.Selector,
+			desc:    choice.Name,
+			current: choice.Selector == current,
+			value:   choice.Selector,
 		})
 	}
-	m.picker = newPicker("选择模型", items, func(m *Model, item pickerItem) tea.Cmd {
+	p := newPicker("选择模型", items, func(m *Model, item pickerItem) tea.Cmd {
 		return m.switchModel(item.value.(string))
 	})
+	p.hint = "ctrl+s 设为默认"
+	p.selectCurrent()
+	p.onKey = func(m *Model, key string) (bool, tea.Cmd) {
+		if key != "ctrl+s" {
+			return false, nil
+		}
+		if len(p.filtered) == 0 {
+			return true, nil
+		}
+		selector := p.filtered[p.index].value.(string)
+		m.picker = nil
+		if _, err := m.applyModel(selector); err != nil {
+			m.addError(err.Error())
+			return true, nil
+		}
+		if m.cfg.SetDefaultModel == nil {
+			m.addNotice("默认模型不可用")
+			return true, nil
+		}
+		if err := m.cfg.SetDefaultModel(selector); err != nil {
+			m.addError("保存默认模型失败: " + err.Error())
+			return true, nil
+		}
+		m.addNotice("默认模型 " + selector)
+		return true, nil
+	}
+	m.picker = p
 	return nil
 }
 
 func (m *Model) switchModel(selector string) tea.Cmd {
-	if m.cfg.SwitchModel == nil {
-		m.addNotice("model switching unavailable")
-		return nil
-	}
-	info, err := m.cfg.SwitchModel(selector)
+	info, err := m.applyModel(selector)
 	if err != nil {
 		m.addError(err.Error())
 		return nil
 	}
+	m.addNotice("model " + info.Label)
+	return nil
+}
+
+func (m *Model) applyModel(selector string) (ModelInfo, error) {
+	if m.cfg.SwitchModel == nil {
+		return ModelInfo{}, errors.New("model switching unavailable")
+	}
+	info, err := m.cfg.SwitchModel(selector)
+	if err != nil {
+		return ModelInfo{}, err
+	}
 	m.cfg.Model = info.Label
 	m.cfg.Provider = info.Provider
 	m.cfg.Cost = info.Cost
-	m.addNotice("model " + info.Label)
-	return nil
+	return info, nil
 }
 
 func (m *Model) cmdThink(args string) tea.Cmd {
@@ -141,11 +181,12 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 		m.addNotice("thinking " + args)
 		return nil
 	}
+	current := m.cfg.Agent.ThinkingLevel()
 	items := make([]pickerItem, 0)
 	for _, level := range m.cfg.Agent.AvailableThinkingLevels() {
-		items = append(items, pickerItem{label: level, value: level})
+		items = append(items, pickerItem{label: level, current: level == current, value: level})
 	}
-	m.picker = newPicker("思考等级", items, func(m *Model, item pickerItem) tea.Cmd {
+	p := newPicker("思考等级", items, func(m *Model, item pickerItem) tea.Cmd {
 		level := item.value.(string)
 		if err := m.cfg.Agent.SetThinkingLevel(level); err != nil {
 			m.addError(err.Error())
@@ -154,6 +195,33 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 		m.addNotice("thinking " + level)
 		return nil
 	})
+	p.hint = "ctrl+s 设为默认"
+	p.selectCurrent()
+	p.onKey = func(m *Model, key string) (bool, tea.Cmd) {
+		if key != "ctrl+s" {
+			return false, nil
+		}
+		if len(p.filtered) == 0 {
+			return true, nil
+		}
+		level := p.filtered[p.index].value.(string)
+		m.picker = nil
+		if err := m.cfg.Agent.SetThinkingLevel(level); err != nil {
+			m.addError(err.Error())
+			return true, nil
+		}
+		if m.cfg.SetDefaultThinking == nil {
+			m.addNotice("thinking " + level)
+			return true, nil
+		}
+		if err := m.cfg.SetDefaultThinking(level); err != nil {
+			m.addError("保存默认思考等级失败: " + err.Error())
+			return true, nil
+		}
+		m.addNotice("默认思考等级 " + level)
+		return true, nil
+	}
+	m.picker = p
 	return nil
 }
 
