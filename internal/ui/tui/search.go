@@ -27,18 +27,25 @@ func (m *Model) closeSearch() {
 	m.layout()
 }
 
+// contentLines 返回转写区文本行。已定稿内容缓存在 historyLines，
+// 流式期间只重建当前块，避免每个 delta 重新切分整段转写。
 func (m *Model) contentLines() []string {
-	content := m.historyBuf
+	var lines []string
+	if m.historyBuf != "" {
+		lines = m.historyLines
+	}
 	if m.current != nil {
 		if rendered := m.renderBlock(m.current); rendered != "" {
-			content += rendered + "\n"
+			merged := make([]string, 0, len(lines)+1)
+			merged = append(merged, lines...)
+			merged = append(merged, strings.Split(rendered, "\n")...)
+			lines = merged
 		}
 	}
-	content = strings.TrimRight(content, "\n")
-	if content == "" {
-		return nil
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
 	}
-	return strings.Split(content, "\n")
+	return lines
 }
 
 func (m *Model) recomputeSearch() {
@@ -148,8 +155,8 @@ func (m *Model) decorateSearch(lines []string) []string {
 }
 
 const (
-	reverseOn  = "[7m"
-	reverseOff = "[27m"
+	reverseOn  = "\x1b[7m"
+	reverseOff = "\x1b[27m"
 )
 
 // highlightMatch 用反显标出命中片段，同时保留原有的语法高亮。

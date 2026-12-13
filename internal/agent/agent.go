@@ -91,7 +91,13 @@ type Agent struct {
 	steeringMode QueueMode
 	followUpMode QueueMode
 
+	// Emit 接收运行事件。工具进度来自并行工具 goroutine，实现必须保证并发安全。
 	Emit func(Event)
+
+	// usage / lastInput 由底栏在 TUI goroutine 读取，写入发生在 agent goroutine，
+	// 因此统一用 statsMu 保护。
+	statsMu sync.Mutex
+	usage   ai.Usage
 }
 
 func New(provider ai.Provider, registry *tools.Registry, system string, maxTokens, maxTurns int) *Agent {
@@ -227,12 +233,13 @@ func (a *Agent) AttachSession(sess Session) {
 	} else {
 		a.history = nil
 	}
-	a.lastInput = 0
+	a.refreshUsage()
+	a.setLastInput(0)
 	a.lastRequestLen = 0
 	for i := len(a.history) - 1; i >= 0; i-- {
 		msg := a.history[i]
 		if msg.Role == ai.RoleAssistant && msg.Usage.Input > 0 {
-			a.lastInput = msg.Usage.Input
+			a.setLastInput(msg.Usage.Input)
 			a.lastRequestLen = i
 			break
 		}
@@ -295,7 +302,7 @@ func (a *Agent) SetModel(provider ai.Provider, model ModelConfig, thinkingLevel 
 	a.maxTokens = model.MaxTokens
 	a.contextWindow = model.ContextWindow
 	a.ConfigureThinking(thinkingLevel, model.ThinkingLevelMap)
-	a.lastInput = 0
+	a.setLastInput(0)
 	a.lastRequestLen = 0
 	if a.sess != nil {
 		return a.sess.AppendModelChange(model.Provider, model.ID)
@@ -311,7 +318,7 @@ func (a *Agent) Fork(entryID string) error {
 		return err
 	}
 	a.history = a.sess.Context()
-	a.lastInput = 0
+	a.setLastInput(0)
 	a.lastRequestLen = 0
 	return nil
 }
@@ -335,7 +342,7 @@ func (a *Agent) ForkSummary(ctx context.Context, entryID, note string) (string, 
 		}
 	}
 	a.history = a.sess.Context()
-	a.lastInput = 0
+	a.setLastInput(0)
 	a.lastRequestLen = 0
 	return summary, nil
 }
@@ -347,25 +354,54 @@ func (a *Agent) Tree() ([]session.Entry, string) {
 	return a.sess.Entries(), a.sess.LeafID()
 }
 
+// Usage 返回本会话累计用量。计数在消息落盘时增量维护，
+// 底栏每帧读取也不会有额外开销。
 func (a *Agent) Usage() ai.Usage {
-	if a.sess == nil {
-		return ai.Usage{}
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
+	return a.usage
+}
+
+func (a *Agent) setLastInput(n int) {
+	a.statsMu.Lock()
+	a.lastInput = n
+	a.statsMu.Unlock()
+}
+
+func (a *Agent) addUsage(msg ai.Message) {
+	if a.sess == nil || msg.Role != ai.RoleAssistant {
+		return
 	}
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
+	a.usage.Input += msg.Usage.Input
+	a.usage.Output += msg.Usage.Output
+	a.usage.CacheRead += msg.Usage.CacheRead
+	a.usage.Total += msg.Usage.Total
+}
+
+func (a *Agent) refreshUsage() {
 	var total ai.Usage
-	for _, entry := range a.sess.Entries() {
-		if entry.Type != session.EntryMessage || entry.Message == nil || entry.Message.Role != ai.RoleAssistant {
-			continue
+	if a.sess != nil {
+		for _, entry := range a.sess.Entries() {
+			if entry.Type != session.EntryMessage || entry.Message == nil || entry.Message.Role != ai.RoleAssistant {
+				continue
+			}
+			total.Input += entry.Message.Usage.Input
+			total.Output += entry.Message.Usage.Output
+			total.CacheRead += entry.Message.Usage.CacheRead
+			total.Total += entry.Message.Usage.Total
 		}
-		total.Input += entry.Message.Usage.Input
-		total.Output += entry.Message.Usage.Output
-		total.CacheRead += entry.Message.Usage.CacheRead
-		total.Total += entry.Message.Usage.Total
 	}
-	return total
+	a.statsMu.Lock()
+	a.usage = total
+	a.statsMu.Unlock()
 }
 
 // LastInputTokens 返回最近一次请求的输入 token 数（当前上下文大小）。
 func (a *Agent) LastInputTokens() int {
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
 	return a.lastInput
 }
 
@@ -379,13 +415,16 @@ func (a *Agent) SessionInfo() (label, path string, messages int) {
 func (a *Agent) Reset() error {
 	a.clearQueue()
 	a.history = nil
-	a.lastInput = 0
+	a.setLastInput(0)
 	a.lastRequestLen = 0
 	a.compactNoGain = 0
 	a.autoCompact = a.compactEnabled
 	if a.sess != nil {
-		return a.sess.New()
+		if err := a.sess.New(); err != nil {
+			return err
+		}
 	}
+	a.refreshUsage()
 	return nil
 }
 
@@ -406,7 +445,7 @@ func (a *Agent) Compact(ctx context.Context, note string) (CompactResult, error)
 	}
 	if result.Compacted {
 		a.history = a.sess.Context()
-		a.lastInput = 0
+		a.setLastInput(0)
 		a.lastRequestLen = 0
 	}
 	return CompactResult{
@@ -480,16 +519,17 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 			}
 		}
 		if chatErr != nil {
-			a.lastInput = 0
+			a.setLastInput(0)
 			a.lastRequestLen = 0
 			return ai.Message{}, chatErr
 		}
-		a.lastInput = reply.Usage.Input
+		a.setLastInput(reply.Usage.Input)
 
 		a.history = append(a.history, reply)
 		if err := a.persist(reply); err != nil {
 			return ai.Message{}, err
 		}
+		a.addUsage(reply)
 		a.emit(MessageEnd{Message: reply})
 
 		calls := reply.ToolCalls()
@@ -600,7 +640,7 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 	}
 	if result.Compacted {
 		a.history = a.sess.Context()
-		a.lastInput = 0
+		a.setLastInput(0)
 		a.lastRequestLen = 0
 		a.compactNoGain = 0
 		a.emit(Notice{Text: fmt.Sprintf("compacted context: %d -> %d tokens", result.TokensBefore, result.TokensAfter)})

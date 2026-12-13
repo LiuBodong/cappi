@@ -1576,8 +1576,8 @@ stdin 或 stdout 不是终端时（管道、重定向、CI），退回纯文本�
 | `prompt` | 分节顺序、AGENTS.md 从近到远、大小上限 |
 | `prompt/skills` | SKILL.md 发现、frontmatter 校验、冲突优先级、XML 转义 |
 | `ui/render` | 代码块围栏、缩进、颜色、未闭合代码块 |
-| `ui/tui` | 命令面板过滤、提交与事件循环、工具块预览与展开、Markdown 回退、面板宽度、git 解析、运行时探测、两行底栏收缩、token 格式化 |
-| `ui/json` | 事件字段、工具参数、durationMs |
+| `ui/tui` | 命令面板过滤、提交与事件循环、工具块预览与展开、Markdown 回退、流式 Markdown 与宽度重排、转写行缓存一致性、面板宽度、git 解析、运行时探测、两行底栏收缩、token 格式化 |
+| `ui/json` | 事件字段、工具参数、durationMs、并发 Emit 的行完整性 |
 
 ### 14.2 假 provider
 
@@ -1637,10 +1637,10 @@ go test ./... -run E2E
 ```bash
 gofmt -l .          # 必须为空
 go vet ./...
-go test ./...
+go test -race ./...
 ```
 
-CI 跑这三条。不加 golangci-lint，减少工具链负担；需要时再加。
+CI 跑这三条；`-race` 必须打开，事件会从并行工具 goroutine 进入输出与 TUI。不加 golangci-lint，减少工具链负担；需要时再加。
 
 ---
 
@@ -1852,4 +1852,13 @@ require (
 ### 20.6 后续
 
 未完成、按计划后置的项：undo/kill-ring（D3）、logo 与随机命令提示（D7）、拖拽图片 / `@file` 展开、终端内联图片（D15）、P6 机器接口（RPC/SDK/扩展/MCP 等）。
+
+### 20.7 稳定性与性能修正（2026-12-13）
+
+- **JSON 模式并发写**：工具进度来自 `Registry.RunBatch` 的并行 goroutine，`ui.JSON.Emit` 写入共享 `json.Encoder` 会产生数据竞争和交错行。`JSON` 增加互斥锁，并补 `-race` 下的并发回归测试。
+- **用量统计**：`Agent.Usage()` 从“每次遍历全部会话条目”改为在消息落盘时增量累加；底栏每帧调用不再随会话变长而变慢，`Reset` / `AttachSession` 时重算。`usage` 与 `lastInput` 由 `statsMu` 保护，避免底栏在 TUI goroutine 读取时与 agent goroutine 写入竞争。
+- **转写行缓存**：已定稿块切分后的行缓存在 `historyLines`，流式期间只重建当前块，避免每个 delta 重新切分整段转写。
+- **流式 Markdown**：助手块在流式期间每 150ms 重排一次 Markdown，定稿时立即重排；宽度变化时按新宽度重排，不再只在回合结束时排版。
+- **源码卫生**：`search.go` 中的裸 ESC 控制字符改为 `\x1b` 转义。
+- **仓库**：初始化 git，`.gitignore` 排除构建产物与本地编辑器配置；质量门统一为 `go test -race ./...`。
 

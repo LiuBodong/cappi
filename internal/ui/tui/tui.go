@@ -78,10 +78,11 @@ type Model struct {
 	editor   textarea.Model
 	spinner  spinner.Model
 
-	blocks     []*block
-	current    *block
-	historyBuf string
-	ranges     []blockRange
+	blocks       []*block
+	current      *block
+	historyBuf   string
+	historyLines []string
+	ranges       []blockRange
 
 	paletteIndex int
 	picker       *picker
@@ -932,7 +933,10 @@ func (m *Model) finishCurrent() {
 	m.current = nil
 	b.final = true
 	if b.kind == blockAssistant {
-		b.rendered = renderMarkdown(b.text, m.contentWidth(), m.theme.Dark)
+		width := m.contentWidth()
+		b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+		b.renderedWidth = width
+		b.renderedAt = time.Now()
 	}
 	m.rebuildHistory()
 }
@@ -976,7 +980,10 @@ func (m *Model) endTool(e agent.ToolEnd) {
 func (m *Model) addFinal(b *block) {
 	b.final = true
 	if b.kind == blockAssistant && b.rendered == "" {
-		b.rendered = renderMarkdown(b.text, m.contentWidth(), m.theme.Dark)
+		width := m.contentWidth()
+		b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+		b.renderedWidth = width
+		b.renderedAt = time.Now()
 	}
 	m.blocks = append(m.blocks, b)
 	m.rebuildHistory()
@@ -1066,6 +1073,7 @@ func (m *Model) rebuildHistory() {
 		visual += height + 1
 	}
 	m.historyBuf = b.String()
+	m.historyLines = strings.Split(m.historyBuf, "\n")
 	m.recomputeSearch()
 	m.refreshViewport()
 }
@@ -1181,7 +1189,10 @@ func (m *Model) rerenderAssistant() {
 	}
 	for _, b := range m.blocks {
 		if b.kind == blockAssistant && b.final {
-			b.rendered = renderMarkdown(b.text, m.contentWidth(), m.theme.Dark)
+			width := m.contentWidth()
+			b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+			b.renderedWidth = width
+			b.renderedAt = time.Now()
 		}
 	}
 }

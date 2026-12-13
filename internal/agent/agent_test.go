@@ -305,6 +305,31 @@ func TestAttachSessionRestoresUsageHint(t *testing.T) {
 	}
 }
 
+func TestAgentUsageTracksRuns(t *testing.T) {
+	mem := session.NewMemory()
+	provider := &scriptedProvider{replies: []ai.Message{{
+		Role:       ai.RoleAssistant,
+		Content:    []ai.Block{{Type: ai.BlockText, Text: "done"}},
+		StopReason: ai.StopStop,
+		Usage:      ai.Usage{Input: 7, Output: 3, CacheRead: 1, Total: 10},
+	}}}
+	ag := New(provider, tools.NewRegistry(), "sys", 100, 5)
+	ag.AttachSession(mem)
+	if _, err := ag.Run(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	usage := ag.Usage()
+	if usage.Input != 7 || usage.Output != 3 || usage.CacheRead != 1 || usage.Total != 10 {
+		t.Fatalf("usage = %+v", usage)
+	}
+	if err := ag.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ag.Usage(); got != (ai.Usage{}) {
+		t.Fatalf("usage after reset = %+v", got)
+	}
+}
+
 type flakyProvider struct {
 	calls int
 	fail  error

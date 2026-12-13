@@ -27,11 +27,13 @@ const (
 )
 
 type block struct {
-	kind     blockKind
-	text     string
-	rendered string
-	skill    string
-	final    bool
+	kind          blockKind
+	text          string
+	rendered      string
+	renderedWidth int
+	renderedAt    time.Time
+	skill         string
+	final         bool
 
 	toolID       string
 	toolName     string
@@ -47,7 +49,11 @@ type block struct {
 	expanded     bool
 }
 
-const toolPreviewLines = 4
+const (
+	toolPreviewLines = 4
+	// streamRenderInterval 限制流式消息重排 Markdown 的频率，避免每个 delta 都全量渲染。
+	streamRenderInterval = 150 * time.Millisecond
+)
 
 func (m *Model) renderBlock(b *block) string {
 	width := m.width
@@ -62,6 +68,16 @@ func (m *Model) renderBlock(b *block) string {
 		}
 		return m.theme.UserBg.Inherit(m.theme.Text).Width(width).Padding(0, 1).Render(label + b.text)
 	case blockAssistant:
+		width := m.contentWidth()
+		if b.rendered != "" && b.renderedWidth == width {
+			return b.rendered
+		}
+		// 流式期间按固定间隔重排 Markdown；宽度变化或消息定稿时立即重排。
+		if b.final || b.rendered == "" || b.renderedWidth != width || time.Since(b.renderedAt) >= streamRenderInterval {
+			b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+			b.renderedWidth = width
+			b.renderedAt = time.Now()
+		}
 		if b.rendered != "" {
 			return b.rendered
 		}

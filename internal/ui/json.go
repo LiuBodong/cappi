@@ -3,12 +3,16 @@ package ui
 import (
 	"encoding/json"
 	"io"
+	"sync"
 
 	"cappi/internal/agent"
 	"cappi/internal/ai"
 )
 
+// JSON 输出 JSONL 事件。Emit 会被 agent 主循环和并行工具 goroutine
+// 同时调用，因此编码必须在锁内完成，否则行会交错或损坏。
 type JSON struct {
+	mu  sync.Mutex
 	enc *json.Encoder
 }
 
@@ -17,6 +21,8 @@ func NewJSON(out io.Writer) *JSON {
 }
 
 func (j *JSON) Session(id, cwd, model string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	return j.enc.Encode(map[string]any{
 		"type":  "session",
 		"id":    id,
@@ -26,6 +32,9 @@ func (j *JSON) Session(id, cwd, model string) error {
 }
 
 func (j *JSON) Emit(event agent.Event) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
 	var payload map[string]any
 	switch e := event.(type) {
 	case agent.AgentStart:
