@@ -36,6 +36,19 @@ func TestContentLinesMatchReference(t *testing.T) {
 	}
 }
 
+func TestContentLinesMatchReferenceWhileStreaming(t *testing.T) {
+	m := testModel(t, Config{})
+	m.width = 80
+	m.addFinal(&block{kind: blockUser, text: "hello\n"})
+	m.current = &block{kind: blockAssistant, text: "streaming", final: true}
+
+	got := m.contentLines()
+	want := referenceLines(m)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("streaming lines mismatch:\ngot  %#v\nwant %#v", got, want)
+	}
+}
+
 func TestAssistantStreamingRendersMarkdown(t *testing.T) {
 	m := testModel(t, Config{})
 	m.width = 60

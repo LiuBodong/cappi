@@ -936,7 +936,9 @@ func (m *Model) finishCurrent() {
 	b.final = true
 	if b.kind == blockAssistant {
 		width := m.contentWidth()
-		b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+		rendered := renderMarkdown(b.text, width, m.theme.Dark, true)
+		b.rendered = rendered.text
+		b.copies = rendered.copies
 		b.renderedWidth = width
 		b.renderedAt = time.Now()
 	}
@@ -983,7 +985,9 @@ func (m *Model) addFinal(b *block) {
 	b.final = true
 	if b.kind == blockAssistant && b.rendered == "" {
 		width := m.contentWidth()
-		b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+		rendered := renderMarkdown(b.text, width, m.theme.Dark, true)
+		b.rendered = rendered.text
+		b.copies = rendered.copies
 		b.renderedWidth = width
 		b.renderedAt = time.Now()
 	}
@@ -1055,6 +1059,7 @@ func (m *Model) rebuildHistory() {
 	var b strings.Builder
 	m.ranges = nil
 	visual := 0
+	lineStart := 0
 	for _, blk := range m.blocks {
 		if blk == m.current {
 			continue
@@ -1063,6 +1068,8 @@ func (m *Model) rebuildHistory() {
 		if rendered == "" {
 			continue
 		}
+		blk.lineStart = lineStart
+		lineStart += strings.Count(rendered, "\n") + 1
 		b.WriteString(rendered)
 		b.WriteString("\n")
 		height := m.visualHeight(rendered)
@@ -1192,7 +1199,9 @@ func (m *Model) rerenderAssistant() {
 	for _, b := range m.blocks {
 		if b.kind == blockAssistant && b.final {
 			width := m.contentWidth()
-			b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+			rendered := renderMarkdown(b.text, width, m.theme.Dark, true)
+			b.rendered = rendered.text
+			b.copies = rendered.copies
 			b.renderedWidth = width
 			b.renderedAt = time.Now()
 		}

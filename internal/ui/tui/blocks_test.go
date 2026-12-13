@@ -82,10 +82,10 @@ func TestToolCallStats(t *testing.T) {
 }
 
 func TestRenderMarkdownFallback(t *testing.T) {
-	if out := renderMarkdown("   \n", 40, true); out != "" {
+	if out := renderMarkdown("   \n", 40, true, false).text; out != "" {
 		t.Fatalf("empty markdown = %q", out)
 	}
-	out := stripANSI(renderMarkdown("# Title\n\nbody text", 40, true))
+	out := stripANSI(renderMarkdown("# Title\n\nbody text", 40, true, false).text)
 	if !strings.Contains(out, "Title") || !strings.Contains(out, "body") || !strings.Contains(out, "text") {
 		t.Fatalf("unexpected markdown output:\n%s", out)
 	}

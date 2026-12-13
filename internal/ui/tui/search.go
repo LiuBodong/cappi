@@ -33,6 +33,10 @@ func (m *Model) contentLines() []string {
 	var lines []string
 	if m.historyBuf != "" {
 		lines = m.historyLines
+		// historyBuf 以换行结尾，最后一个空元素是块分隔符而不是内容行。
+		if len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
 	}
 	if m.current != nil {
 		if rendered := m.renderBlock(m.current); rendered != "" {
@@ -46,6 +50,18 @@ func (m *Model) contentLines() []string {
 		lines = lines[:len(lines)-1]
 	}
 	return lines
+}
+
+// currentLineStart 返回流式块在转写行里的起始下标。
+func (m *Model) currentLineStart() int {
+	if m.historyBuf == "" {
+		return 0
+	}
+	n := len(m.historyLines)
+	if n > 0 && m.historyLines[n-1] == "" {
+		n--
+	}
+	return n
 }
 
 func (m *Model) recomputeSearch() {

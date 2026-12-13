@@ -32,6 +32,8 @@ type block struct {
 	rendered      string
 	renderedWidth int
 	renderedAt    time.Time
+	copies        []codeCopy
+	lineStart     int
 	skill         string
 	final         bool
 
@@ -74,7 +76,9 @@ func (m *Model) renderBlock(b *block) string {
 		}
 		// 流式期间按固定间隔重排 Markdown；宽度变化或消息定稿时立即重排。
 		if b.final || b.rendered == "" || b.renderedWidth != width || time.Since(b.renderedAt) >= streamRenderInterval {
-			b.rendered = renderMarkdown(b.text, width, m.theme.Dark)
+			rendered := renderMarkdown(b.text, width, m.theme.Dark, b.final)
+			b.rendered = rendered.text
+			b.copies = rendered.copies
 			b.renderedWidth = width
 			b.renderedAt = time.Now()
 		}

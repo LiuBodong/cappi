@@ -35,6 +35,12 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 	if msg.Button != tea.MouseLeft {
 		return nil
 	}
+	if line, cell, ok := m.cellAt(msg.X, msg.Y); ok {
+		if text, hit := m.codeCopyAt(line, cell); hit {
+			m.addSuccess("copied code")
+			return tea.SetClipboard(text)
+		}
+	}
 	pos, ok := m.positionAt(msg.X, msg.Y)
 	if !ok {
 		return nil
@@ -107,6 +113,46 @@ func (m *Model) handleMouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
 	}
 	m.addSuccess(fmt.Sprintf("copied %d characters", utf8.RuneCountInString(text)))
 	return tea.SetClipboard(text)
+}
+
+// cellAt 把屏幕坐标换算成内容行 + 显示列。
+func (m *Model) cellAt(x, y int) (int, int, bool) {
+	headerRows := 0
+	if m.ui.Header {
+		headerRows = 1
+	}
+	if y < headerRows || y >= headerRows+m.viewport.Height() {
+		return 0, 0, false
+	}
+	rows := m.visualRows()
+	if len(rows) == 0 {
+		return 0, 0, false
+	}
+	row := clampInt(y-headerRows+m.viewport.YOffset(), 0, len(rows)-1)
+	return rows[row].line, rows[row].startCell + max(0, x), true
+}
+
+// codeCopyAt 返回被点中的代码块原文。
+func (m *Model) codeCopyAt(line, cell int) (string, bool) {
+	for _, b := range m.blocks {
+		if len(b.copies) == 0 {
+			continue
+		}
+		start := b.lineStart
+		if b == m.current {
+			start = m.currentLineStart()
+		}
+		if line < start {
+			continue
+		}
+		rel := line - start
+		for _, target := range b.copies {
+			if target.line == rel && cell >= target.col && cell < target.col+target.width {
+				return target.text, true
+			}
+		}
+	}
+	return "", false
 }
 
 // positionAt 把屏幕坐标换算成内容行 + rune 列。
