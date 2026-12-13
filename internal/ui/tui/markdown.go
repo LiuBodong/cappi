@@ -28,6 +28,7 @@ type markdownRender struct {
 const (
 	copyLabel         = "[Copy]"
 	minCodeFrameWidth = 8
+	codePadX          = 2
 	fenceBacktick     = 96
 	fenceTilde        = 126
 )
@@ -189,7 +190,7 @@ func renderCodeBox(theme Theme, dark bool, code, lang string, width int, withCop
 	}
 	// 制表符按 4 列展开后再排版，否则右边框会错位；复制时仍保留原文。
 	display := strings.ReplaceAll(code, "\t", "    ")
-	rows := wrapCodeLines(display, lang, dark, width-4)
+	rows := wrapCodeLines(display, lang, dark, width-2-2*codePadX)
 
 	showLabel := withCopy && width >= minCodeFrameWidth+len(copyLabel)+2
 	suffix := ""
@@ -212,7 +213,7 @@ func renderCodeBox(theme Theme, dark bool, code, lang string, width int, withCop
 			widest = w
 		}
 	}
-	frameWidth := widest + 4
+	frameWidth := widest + 2 + 2*codePadX
 	if minimum := prefixWidth + 3 + suffixWidth + 1; frameWidth < minimum {
 		frameWidth = minimum
 	}
@@ -234,7 +235,9 @@ func renderCodeBox(theme Theme, dark bool, code, lang string, width int, withCop
 		}
 		return lines, nil
 	}
-	inner := frameWidth - 4
+	inner := frameWidth - 2 - 2*codePadX
+	padLeft := strings.Repeat(" ", codePadX)
+	padRight := strings.Repeat(" ", codePadX)
 
 	top := theme.Border.Render("╭─ ") + theme.Dim.Render(name) + theme.Border.Render(" ") +
 		theme.Border.Render(strings.Repeat("─", fill))
@@ -250,7 +253,7 @@ func renderCodeBox(theme Theme, dark bool, code, lang string, width int, withCop
 		if pad < 0 {
 			pad = 0
 		}
-		lines = append(lines, theme.Border.Render("│ ")+row+strings.Repeat(" ", pad)+theme.Border.Render(" │"))
+		lines = append(lines, theme.Border.Render("│")+padLeft+row+strings.Repeat(" ", pad)+padRight+theme.Border.Render("│"))
 	}
 	lines = append(lines, theme.Border.Render("╰"+strings.Repeat("─", frameWidth-2)+"╯"))
 

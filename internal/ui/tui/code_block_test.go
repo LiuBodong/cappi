@@ -10,7 +10,7 @@ import (
 func TestRenderFencedCodeFrame(t *testing.T) {
 	res := renderMarkdown("before\n\n```go\nx := 1\n```\n\nafter", 60, true, true)
 	plain := stripANSI(res.text)
-	for _, want := range []string{"╭─ go", "[Copy]", "│ x := 1", "╰"} {
+	for _, want := range []string{"╭─ go", "[Copy]", "│  x := 1", "╰"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("missing %q in:\n%s", want, plain)
 		}
