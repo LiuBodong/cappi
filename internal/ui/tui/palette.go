@@ -136,19 +136,21 @@ func (m *Model) paletteView() string {
 	lines := make([]string, 0, count)
 	for i := 0; i < count; i++ {
 		item := items[start+i]
-		if start+i == m.paletteIndex {
-			line := " " + item.label
-			if item.desc != "" {
-				line += "  " + item.desc
-			}
-			lines = append(lines, m.theme.SelectedBg.Inherit(m.theme.Text).Width(m.contentWidth()-2).Padding(0, 1).Render(line))
-			continue
-		}
-		line := " " + item.label
+		selected := start+i == m.paletteIndex
+		line := selectionPrefix(selected) + item.label
 		if item.desc != "" {
-			line += "  " + m.theme.Dim.Render(item.desc)
+			if selected {
+				line += "  " + item.desc
+			} else {
+				line += "  " + m.theme.Dim.Render(item.desc)
+			}
 		}
-		lines = append(lines, m.theme.Text.Render(line))
+		if selected {
+			line = m.theme.SelectedBg.Inherit(m.theme.Text).Width(m.contentWidth()).Render(line)
+		} else {
+			line = m.theme.Text.Render(line)
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
 }

@@ -1576,7 +1576,7 @@ stdin 或 stdout 不是终端时（管道、重定向、CI），退回纯文本�
 | `prompt` | 分节顺序、AGENTS.md 从近到远、大小上限 |
 | `prompt/skills` | SKILL.md 发现、frontmatter 校验、冲突优先级、XML 转义 |
 | `ui/render` | 代码块围栏、缩进、颜色、未闭合代码块 |
-| `ui/tui` | 命令面板过滤、提交与事件循环、工具块预览与展开、Markdown 回退、流式 Markdown 与宽度重排、转写行缓存一致性、通知分层配色、面板宽度、git 解析、运行时探测、两行底栏收缩、token 格式化 |
+| `ui/tui` | 命令面板过滤、提交与事件循环、工具块预览与展开、Markdown 回退、流式 Markdown 与宽度重排、转写行缓存一致性、通知分层配色、选择行箭头与对齐、面板宽度、git 解析、运行时探测、两行底栏收缩、token 格式化 |
 | `ui/json` | 事件字段、工具参数、durationMs、并发 Emit 的行完整性 |
 | `config` | 默认模型/思考等级写回只改目标字段、保留未知字段、文件不存在时创建 |
 
@@ -1868,6 +1868,7 @@ require (
 - 模型选择器（`Ctrl+L` / `/model`）与思考等级选择器（`/think`）支持 `Ctrl+S`：立即应用当前项并写成默认。
 - 模型默认值只改 `models.json` 顶层的 `default`，思考等级只改 `config.json` 的 `thinkingLevel`；两者都用临时文件 + rename 原子写入，未知字段原样保留。
 - 当前生效项在列表里用对勾标记，打开面板时直接把光标放在该项上，标题旁提示 `ctrl+s 设为默认`，避免把“选中高亮”误读成“当前值”。
+- 所有选择列表统一行首：选中为 `-> `，未选中用四个空格对齐；选中行用 `SelectedBg` 铺满面板内宽。
 - 保存动作通过 `tui.Config.SetDefaultModel` / `SetDefaultThinking` 回调交给 `main` 接线，TUI 不直接读写配置文件。
 
 ### 20.9 通知配色（2026-12-13）

@@ -277,15 +277,29 @@ func (m *Model) settingsView(height int) []string {
 		} else {
 			value = " < " + row.getStr() + " >"
 		}
-		label := " " + row.label + value
+		label := row.label + value
+		indent := len(selectionPrefix(false))
+		if marker != "" {
+			indent += 4
+		}
 		if i == selectedRow {
 			selectedLine = len(lines)
-			lines = append(lines, m.theme.SelectedBg.Inherit(m.theme.Text).Width(m.contentWidth()).Render(" "+marker+" "+label))
+			line := selectionPrefix(true) + marker
+			if marker != "" {
+				line += " "
+			}
+			line += label
+			lines = append(lines, m.theme.SelectedBg.Inherit(m.theme.Text).Width(m.contentWidth()).Render(line))
 		} else {
-			lines = append(lines, " "+marker+" "+m.theme.Text.Render(label))
+			line := selectionPrefix(false) + marker
+			if marker != "" {
+				line += " "
+			}
+			line += m.theme.Text.Render(label)
+			lines = append(lines, line)
 		}
 		if row.desc != "" && i == selectedRow {
-			lines = append(lines, m.theme.Dim.Render("      "+row.desc))
+			lines = append(lines, m.theme.Dim.Render(strings.Repeat(" ", indent)+row.desc))
 		}
 	}
 	if len(lines) > height && height > 3 {

@@ -57,17 +57,25 @@ func (p *picker) refilter() {
 	}
 }
 
-// pickerLine 渲染一行：当前生效项用对勾标记。
+// selectionPrefix 统一选择项的行首：选中时是箭头，未选中用等宽空格保持对齐。
+func selectionPrefix(selected bool) string {
+	if selected {
+		return " -> "
+	}
+	return "    "
+}
+
+// pickerLine 渲染一行：选中项带箭头，当前生效项用对勾标记。
 // styled 为 false 时返回纯文本，供选中行整体套背景色。
-func (m *Model) pickerLine(item pickerItem, styled bool) string {
-	marker := "  "
+func (m *Model) pickerLine(item pickerItem, selected, styled bool) string {
+	marker := ""
 	if item.current {
 		marker = m.glyphs.Done + " "
 		if styled {
 			marker = m.theme.Green.Render(m.glyphs.Done) + " "
 		}
 	}
-	line := " " + marker + item.label
+	line := selectionPrefix(selected) + marker + item.label
 	if item.desc != "" {
 		if styled {
 			line += "  " + m.theme.Dim.Render(item.desc)
@@ -113,12 +121,12 @@ func (p *picker) view(m *Model) string {
 	}
 	for i := 0; i < count; i++ {
 		item := p.filtered[start+i]
-		line := m.pickerLine(item, false)
 		b.WriteString("\n")
 		if start+i == p.index {
-			b.WriteString(m.theme.SelectedBg.Inherit(m.theme.Text).Width(m.contentWidth()-2).Padding(0, 1).Render(line))
+			line := m.pickerLine(item, true, false)
+			b.WriteString(m.theme.SelectedBg.Inherit(m.theme.Text).Width(m.contentWidth()).Render(line))
 		} else {
-			b.WriteString(m.pickerLine(item, true))
+			b.WriteString(m.pickerLine(item, false, true))
 		}
 	}
 	return b.String()
