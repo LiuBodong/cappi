@@ -483,9 +483,16 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.layout()
 			return m, nil
 		case ActionHistoryPrev:
+			// 多行输入时优先移动光标，到第一行再翻历史。
+			if m.editor.LineCount() > 1 && m.editor.Line() > 0 {
+				break
+			}
 			m.recallHistory(-1)
 			return m, nil
 		case ActionHistoryNext:
+			if m.editor.LineCount() > 1 && m.editor.Line() < m.editor.LineCount()-1 {
+				break
+			}
 			m.recallHistory(1)
 			return m, nil
 		case ActionPageUp, ActionPageDown:

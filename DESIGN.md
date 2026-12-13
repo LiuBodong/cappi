@@ -1419,7 +1419,7 @@ stdin 和 stdout 都是终端时启动全屏 TUI（bubbletea v2），布局参�
 - `Ctrl+J` 或 `Shift+Enter` 换行。
 - `Esc` 关闭命令面板或选择器；运行中中断当前回合（保留 steering、清空 follow-up，D1）。
 - `Ctrl+C` 运行中中断；输入框有内容时清空；空输入时退出。
-- `Ctrl+↑/↓` 历史输入；`PgUp/PgDn` 滚动；`Ctrl+O` 展开工具输出。
+- `↑/↓` 历史输入（多行输入时先移动光标，到首/末行再翻历史）；`PgUp/PgDn` 滚动；`Ctrl+O` 展开工具输出。
 - `Shift+Tab` 循环思考等级；`Ctrl+T` 显示/隐藏思考块；`Ctrl+L` 模型选择器；`Ctrl+P` / `Ctrl+Shift+P` 模型循环。
 - `Ctrl+G` 外部编辑器；`Ctrl+X` 复制最后回复；`Ctrl+V` 粘贴剪贴板图片；`Ctrl+D` 空输入退出；`Ctrl+Z` 挂起。
 - `Ctrl+Shift+F` 增量搜索转写；`Ctrl+Shift+↑/↓` 上下一条用户消息；鼠标滚轮滚动，点击工具行展开，拖选文本松开即复制。

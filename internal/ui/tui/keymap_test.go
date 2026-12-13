@@ -39,7 +39,7 @@ func TestKeymapOverrideAndDisable(t *testing.T) {
 	if action, ok := k.Action("enter"); ok && action == ActionSend {
 		t.Fatal("default send binding should be replaced")
 	}
-	if _, ok := k.Action("ctrl+up"); ok {
+	if _, ok := k.Action("up"); ok {
 		t.Fatal("disabled history_prev should not bind")
 	}
 	if action, ok := k.Action("ctrl+shift+p"); !ok || action != ActionModelNext {

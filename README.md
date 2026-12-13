@@ -103,7 +103,7 @@ go build -o cappi ./cmd/cappi
 - `Shift+Tab` 循环思考等级，`Ctrl+T` 显示/隐藏思考块
 - `Ctrl+L` 模型选择器，`Ctrl+P` / `Ctrl+Shift+P` 上一个/下一个模型
 - 模型选择器和 `/think` 的思考等级选择器里按 `Ctrl+S`：应用当前项并写成默认（模型写 `models.json` 的 `default`，思考等级写 `config.json` 的 `thinkingLevel`）
-- `Ctrl+↑/↓` 历史输入，`PgUp/PgDn` 滚动
+- `↑/↓` 历史输入（多行输入时先在多行内移动光标，到首行/末行再翻历史），`PgUp/PgDn` 滚动
 - `Ctrl+G` 外部编辑器，`Ctrl+X` 复制最后一条回复，`Ctrl+V` 粘贴剪贴板图片
 - `Ctrl+D` 空输入时退出，`Ctrl+Z` 挂起
 - `Ctrl+Shift+F` 搜索，`Ctrl+Shift+↑/↓` 用户消息跳转
@@ -113,7 +113,7 @@ go build -o cappi ./cmd/cappi
 ```json
 {
   "send": "ctrl+enter",
-  "history_prev": ["ctrl+up"],
+  "history_prev": ["up"],
   "model_next": ["ctrl+p"],
   "dequeue": []
 }
