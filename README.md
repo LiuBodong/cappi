@@ -1,0 +1,194 @@
+# cappi
+
+一个极简的终端编码智能体：读文件、改文件、跑命令，循环到任务完成。
+
+设计文档见 [DESIGN.md](DESIGN.md)，功能补齐计划见 [PLAN.md](PLAN.md)。
+
+## 构建
+
+需要 Go 1.26+。
+
+```bash
+go build -o cappi ./cmd/cappi
+```
+
+## 配置模型
+
+模型目录放在 `~/.cappi/models.json`：
+
+```json
+{
+  "default": "local/qwen",
+  "providers": {
+    "local": {
+      "baseUrl": "http://localhost:3001/v1",
+      "apiKey": "$CAPPI_API_KEY",
+      "api": "openai-completions",
+      "models": [
+        {
+          "id": "qwen",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "low": "low",
+            "high": "high"
+          },
+          "input": ["text", "image"],
+          "contextWindow": 262144,
+          "maxTokens": 16384,
+          "cost": { "input": 0.4, "output": 1.2, "cacheRead": 0.1 }
+        }
+      ]
+    }
+  }
+}
+```
+
+`apiKey` 可以是字面值，也可以是 `$NAME` 环境变量。`default` 决定默认模型；也可以用 `--model provider/model` 或 `CAPPI_MODEL` 覆盖。`cost` 是每百万 token 的美元单价，只用于底栏成本估算，可省略。
+
+运行时行为放在 `~/.cappi/config.json`，例如：
+
+```json
+{
+  "thinkingLevel": "low",
+  "steeringMode": "all",
+  "followUpMode": "one-at-a-time",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 16384,
+    "keepRecentTokens": 20000
+  },
+  "branchSummary": {
+    "enabled": true,
+    "skipPrompt": false
+  }
+}
+```
+
+## 使用
+
+```bash
+./cappi                          # 交互模式
+./cappi "解释这个仓库"            # 交互模式，先执行一句
+./cappi -p "列出文件"             # 一次性输出最终文本
+./cappi --mode json "列出文件"    # 一次性输出 JSONL 事件
+./cappi --continue               # 继续当前目录最近的会话
+./cappi --session <id>           # 继续指定会话
+./cappi --session-id <id>        # 同上
+./cappi --fork                   # 把当前/最近会话分叉成新会话
+./cappi --resume                 # 编号选择会话
+./cappi --no-session             # 不落盘
+```
+
+交互模式是参照 pi 与 `pi-open-tui` 的全屏 TUI：顶部欢迎面板，滚动转写区，圆角输入框，两行底栏（可改成内嵌边框）。
+
+- 底栏第一行：工作目录或运行状态、git 分支与暂存/修改/删除/重命名/未跟踪/冲突/stash 计数、ahead/behind、右侧上下文条。
+- 底栏第二行：会话名、运行时与版本、provider/模型、思考等级、累计 token 与缓存命中率、成本。
+- 工具行默认紧凑两行：`✓ bash(ls)` 与 `  └  Done · 12 lines · 496ms`；bash 运行时显示最后 3 行输出和脉动状态点；`edit`/`write` 显示行级 diff（语法高亮，16 行上限）；`Ctrl+O` 展开。
+- 思考块可以隐藏，只留 `💡 think ⠋ 最后一行`；消息结束冻结为 `✓`。
+- 鼠标滚轮滚动、点击工具行展开/收起、拖选文本松开即复制；`Ctrl+Shift+F` 搜索转写，`Ctrl+Shift+↑/↓` 跳用户消息。
+- 复制、粘贴、模型切换等临时提示显示在右上角浮层，约 3 秒消失；错误既保留在转写区，也会在右上角提示。
+- 回合结束底栏冻结 `✓ done 1m23s`，下次输入时清除。
+
+运行中不再拒绝输入：`Enter` 把内容排进 steering（下一轮模型调用前注入），`Alt+Enter` 排进 follow-up（本轮结束后自动继续），状态行显示 `steer 2 · follow-up 1`；`Alt+Up` 取回最后一条排队内容。
+
+按键（可在 `~/.cappi/keybindings.json` 覆盖）：
+
+- `Enter` 发送，`Ctrl+J` / `Shift+Enter` 换行
+- `Esc` 关闭面板；运行中中断（保留 steering，丢弃 follow-up）
+- `Ctrl+C` 运行中中断；输入框有内容时清空；空输入时退出
+- `Tab` 补全命令，`↑↓` 选择面板项
+- `Shift+Tab` 循环思考等级，`Ctrl+T` 显示/隐藏思考块
+- `Ctrl+L` 模型选择器，`Ctrl+P` / `Ctrl+Shift+P` 上一个/下一个模型
+- `Ctrl+↑/↓` 历史输入，`PgUp/PgDn` 滚动
+- `Ctrl+G` 外部编辑器，`Ctrl+X` 复制最后一条回复，`Ctrl+V` 粘贴剪贴板图片
+- `Ctrl+D` 空输入时退出，`Ctrl+Z` 挂起
+- `Ctrl+Shift+F` 搜索，`Ctrl+Shift+↑/↓` 用户消息跳转
+
+键位文件是 `action → 键或键数组`，空数组表示禁用：
+
+```json
+{
+  "send": "ctrl+enter",
+  "history_prev": ["ctrl+up"],
+  "model_next": ["ctrl+p"],
+  "dequeue": []
+}
+```
+
+斜杠命令：`/help`、`/new`（`/clear`）、`/model`、`/think`、`/session`、`/sessions`、`/resume`、`/tree`、`/fork <id>`、`/compact`、`/skills`、`/skill:<name>`、`/reload`、`/name`、`/copy`、`/settings`、`/export [path]`、`/import <path>`、`/clone`、`/hotkeys`、`/quit`。
+
+## 外观配置
+
+`~/.cappi/tui.json` 与运行配置分文件，省略的字段自动用默认值：
+
+```json
+{
+  "inlineFooter": false,
+  "hideThinking": false,
+  "icons": { "mode": "auto" },
+  "footerCwdFormat": "auto",
+  "thinkingPeek": { "lines": 1 },
+  "toolView": { "mode": "compact" },
+  "footerSegments": {
+    "cwd": true, "hostname": false, "sessionName": false,
+    "gitBranch": true, "gitStatus": true, "gitCommit": false,
+    "runtime": true, "context": true, "contextBar": true,
+    "tokens": true, "cost": true, "liveTps": true,
+    "extensionStatuses": true, "extensionSegments": true,
+    "capitalizeProviderName": true, "nerdIconSpacing": false
+  },
+  "telemetry": {
+    "enabled": true, "tps": true, "ttft": true, "duration": true,
+    "tokens": true, "stalls": true, "cost": true
+  }
+}
+```
+
+`/settings` 打开四页设置面板（常规 / 外观 / 底栏 / 遥测），改完立即写入 `tui.json` 并生效；文件损坏或字段类型错误时回退默认并在启动时提示。
+
+图标 `auto` 只探测环境：stdout 非 TTY、`TERM=dumb` 或 locale 非 UTF-8 时用 ASCII；SSH 用 Unicode；本地用 Nerd Font。不会探测字体。
+
+## 会话
+
+- `/export [path]` 默认导出 HTML（按扩展名 `.jsonl` 或 `--jsonl` 导出 JSONL）。
+- `/import <path>` 校验会话头；原工作目录不存在时可选 Continue / Fork / Cancel。
+- `/clone` 在当前叶子复制为新会话；`--fork` 在命令行做同样的事。
+- `/resume` 支持按名称/ID/路径搜索，`Ctrl+S` 切换排序，`Ctrl+F` 只看已命名，`Ctrl+R` 重命名，`Ctrl+D` 删除（有 `trash` 命令时优先用它）。
+- `/fork <id>` 切换分支时可选择把离开的分支压缩成 `branch_summary` 条目，摘要请求与上下文压缩共用同一套提示词。
+
+## 图片
+
+模型声明 `input: ["text","image"]` 时：
+
+- `Ctrl+V` 读取剪贴板图片（Linux：`wl-paste` / `xclip`；macOS：`pngpaste`，否则用 `osascript` 读 PNG），缩放后随下一条消息发出。
+- 输入里的 `@图片路径` 同样会读取并附加；其他 `@文件` 仍作为路径提示，让模型用 `read` 查看。
+- 终端内联图片渲染暂不做，模型收到的是图片块。
+
+## 技能
+
+技能是含 `SKILL.md` 的目录，遵循 [Agent Skills](https://agentskills.io/specification) 规范。启动时从项目 `<cwd>/.agents/skills`（逐级向上到 git 仓库根）和用户 `~/.agents/skills` 发现技能，把名称、描述和路径放进系统提示词；模型需要时用 `read` 读取全文。TUI 里还可以用 `/skills` 列出技能、`/skill:<name> [说明]` 强制加载，`/reload` 重新扫描。
+
+启动时 stderr 会显示加载了哪些技能。
+
+## 安全
+
+工具以当前用户权限运行，**没有沙箱**。不要让它跑不可信仓库里的危险命令。
+
+`models.json` 允许字面 API Key（和 pi 一样），建议 `chmod 600`；更安全的做法是写 `$CAPPI_API_KEY`，把 key 放在环境变量里。
+
+## 测试
+
+```bash
+gofmt -l .
+go vet ./...
+go test ./...
+```
+
+## 发布
+
+```bash
+goreleaser release --clean
+```
+
+产物是 linux/darwin × amd64/arm64 的单文件二进制。

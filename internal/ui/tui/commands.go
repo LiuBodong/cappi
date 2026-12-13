@@ -1,0 +1,750 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"charm.land/bubbletea/v2"
+
+	"cappi/internal/agent"
+	"cappi/internal/prompt"
+	"cappi/internal/session"
+)
+
+type compactDoneMsg struct {
+	result agent.CompactResult
+	err    error
+}
+
+func (m *Model) commands() []command {
+	cmds := []command{
+		{name: "help", usage: "/help", desc: "查看命令", run: (*Model).cmdHelp},
+		{name: "new", usage: "/new", desc: "开新会话", run: (*Model).cmdNew},
+		{name: "clear", usage: "/clear", desc: "/new 的别名", run: (*Model).cmdNew},
+		{name: "model", usage: "/model [selector]", desc: "查看或切换模型", run: (*Model).cmdModel},
+		{name: "think", usage: "/think [level]", desc: "查看或切换思考等级", run: (*Model).cmdThink},
+		{name: "session", usage: "/session", desc: "当前会话信息", run: (*Model).cmdSession},
+		{name: "sessions", usage: "/sessions", desc: "列出当前目录的会话", run: (*Model).cmdSessions},
+		{name: "resume", usage: "/resume", desc: "恢复一个会话", run: (*Model).cmdResume},
+		{name: "tree", usage: "/tree", desc: "显示会话树", run: (*Model).cmdTree},
+		{name: "fork", usage: "/fork <id>", desc: "从指定条目开新分支", run: (*Model).cmdFork},
+		{name: "compact", usage: "/compact [说明]", desc: "压缩当前上下文", run: (*Model).cmdCompact},
+		{name: "skills", usage: "/skills", desc: "列出已加载技能", run: (*Model).cmdSkills},
+		{name: "reload", usage: "/reload", desc: "重载 AGENTS.md 与技能", run: (*Model).cmdReload},
+		{name: "name", usage: "/name [name]", desc: "查看或设置会话名", run: (*Model).cmdName},
+		{name: "copy", usage: "/copy", desc: "复制最后一条回复", run: (*Model).cmdCopy},
+		{name: "settings", usage: "/settings", desc: "打开设置面板", run: (*Model).cmdSettings},
+		{name: "export", usage: "/export [path]", desc: "导出 HTML 或 JSONL", run: (*Model).cmdExport},
+		{name: "import", usage: "/import <path>", desc: "导入会话文件", run: (*Model).cmdImport},
+		{name: "clone", usage: "/clone", desc: "复制当前会话为新会话", run: (*Model).cmdClone},
+		{name: "hotkeys", usage: "/hotkeys", desc: "键盘快捷键", run: (*Model).cmdHotkeys},
+		{name: "quit", usage: "/quit", desc: "退出", run: (*Model).cmdQuit},
+		{name: "exit", usage: "/exit", desc: "/quit 的别名", run: (*Model).cmdQuit},
+	}
+	for _, skill := range m.cfg.Skills {
+		skill := skill
+		cmds = append(cmds, command{
+			name:  "skill:" + skill.Name,
+			usage: "/skill:" + skill.Name + " [说明]",
+			desc:  skill.Description,
+			run:   func(m *Model, args string) tea.Cmd { return m.runSkill(skill, args) },
+		})
+	}
+	return cmds
+}
+
+func (m *Model) cmdHelp(string) tea.Cmd {
+	var b strings.Builder
+	b.WriteString(m.theme.Accent.Bold(true).Render("命令"))
+	b.WriteString("\n")
+	for _, cmd := range m.commands() {
+		b.WriteString(fmt.Sprintf("%-24s ", cmd.usage))
+		b.WriteString(m.theme.Dim.Render(cmd.desc))
+		b.WriteString("\n")
+	}
+	m.addInfo(b.String())
+	return nil
+}
+
+func (m *Model) cmdNew(string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	if err := m.cfg.Agent.Reset(); err != nil {
+		m.addError(err.Error())
+		return nil
+	}
+	m.blocks = nil
+	m.queue = m.cfg.Agent.QueueState()
+	m.current = nil
+	m.historyBuf = ""
+	m.lastAssistant = ""
+	m.pendingImages = nil
+	m.viewport.SetContent("")
+	m.rebuildHistory()
+	m.addNotice("new conversation")
+	return nil
+}
+
+func (m *Model) cmdModel(args string) tea.Cmd {
+	if args != "" {
+		return m.switchModel(args)
+	}
+	if len(m.cfg.Models) == 0 {
+		m.addNotice("no models")
+		return nil
+	}
+	items := make([]pickerItem, 0, len(m.cfg.Models))
+	for _, choice := range m.cfg.Models {
+		items = append(items, pickerItem{
+			label: choice.Selector,
+			desc:  choice.Name,
+			value: choice.Selector,
+		})
+	}
+	m.picker = newPicker("选择模型", items, func(m *Model, item pickerItem) tea.Cmd {
+		return m.switchModel(item.value.(string))
+	})
+	return nil
+}
+
+func (m *Model) switchModel(selector string) tea.Cmd {
+	if m.cfg.SwitchModel == nil {
+		m.addNotice("model switching unavailable")
+		return nil
+	}
+	info, err := m.cfg.SwitchModel(selector)
+	if err != nil {
+		m.addError(err.Error())
+		return nil
+	}
+	m.cfg.Model = info.Label
+	m.cfg.Provider = info.Provider
+	m.cfg.Cost = info.Cost
+	m.addNotice("model " + info.Label)
+	return nil
+}
+
+func (m *Model) cmdThink(args string) tea.Cmd {
+	if args != "" {
+		if err := m.cfg.Agent.SetThinkingLevel(args); err != nil {
+			m.addError(err.Error())
+			return nil
+		}
+		m.addNotice("thinking " + args)
+		return nil
+	}
+	items := make([]pickerItem, 0)
+	for _, level := range m.cfg.Agent.AvailableThinkingLevels() {
+		items = append(items, pickerItem{label: level, value: level})
+	}
+	m.picker = newPicker("思考等级", items, func(m *Model, item pickerItem) tea.Cmd {
+		level := item.value.(string)
+		if err := m.cfg.Agent.SetThinkingLevel(level); err != nil {
+			m.addError(err.Error())
+			return nil
+		}
+		m.addNotice("thinking " + level)
+		return nil
+	})
+	return nil
+}
+
+func (m *Model) cmdSession(string) tea.Cmd {
+	label, path, messages := m.cfg.Agent.SessionInfo()
+	usage := m.cfg.Agent.Usage()
+	if path == "" {
+		path = "(none)"
+	}
+	var b strings.Builder
+	b.WriteString(m.theme.Accent.Bold(true).Render("会话"))
+	b.WriteString("\n")
+	b.WriteString(fmt.Sprintf("%-6s %s\n", "label", label))
+	b.WriteString(fmt.Sprintf("%-6s %s\n", "path", path))
+	b.WriteString(fmt.Sprintf("%-6s %d\n", "msgs", messages))
+	if usage.Total > 0 {
+		b.WriteString(fmt.Sprintf("%-6s input %d  output %d  cache %d  total %d\n",
+			"tokens", usage.Input, usage.Output, usage.CacheRead, usage.Total))
+	} else {
+		b.WriteString(fmt.Sprintf("%-6s unavailable\n", "tokens"))
+	}
+	m.addInfo(strings.TrimRight(b.String(), "\n"))
+	return nil
+}
+
+func (m *Model) cmdSessions(string) tea.Cmd {
+	infos, err := session.List(m.cfg.Home, m.cfg.Cwd)
+	if err != nil {
+		m.addError(err.Error())
+		return nil
+	}
+	if len(infos) == 0 {
+		m.addNotice("no sessions")
+		return nil
+	}
+	current := m.cfg.Agent.SessionID()
+	var b strings.Builder
+	b.WriteString(m.theme.Accent.Bold(true).Render("会话"))
+	b.WriteString("\n")
+	for _, info := range infos {
+		marker := " "
+		if info.ID == current {
+			marker = "*"
+		}
+		b.WriteString(fmt.Sprintf("%s %s  %d messages  %s\n",
+			marker, info.ID, info.Messages, info.Modified.Local().Format("2006-01-02 15:04")))
+	}
+	m.addInfo(strings.TrimRight(b.String(), "\n"))
+	return nil
+}
+
+func (m *Model) cmdResume(string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	infos, err := session.List(m.cfg.Home, m.cfg.Cwd)
+	if err != nil {
+		m.addError(err.Error())
+		return nil
+	}
+	if m.sessionNamedOnly {
+		kept := infos[:0]
+		for _, info := range infos {
+			if info.Name != "" {
+				kept = append(kept, info)
+			}
+		}
+		infos = kept
+	}
+	if m.sessionSort == "name" {
+		sort.SliceStable(infos, func(i, j int) bool {
+			left, right := infos[i].Name, infos[j].Name
+			if left == "" {
+				left = infos[i].Label
+			}
+			if right == "" {
+				right = infos[j].Label
+			}
+			return left < right
+		})
+	}
+	if len(infos) == 0 {
+		if m.sessionNamedOnly {
+			m.addNotice("no named sessions")
+		} else {
+			m.addNotice("no sessions")
+		}
+		return nil
+	}
+	items := make([]pickerItem, 0, len(infos))
+	for _, info := range infos {
+		label := info.Name
+		if label == "" {
+			label = info.ID
+		}
+		desc := fmt.Sprintf("%d messages · %s · %s", info.Messages, info.Modified.Local().Format("01-02 15:04"), truncate(info.Path, 56))
+		if info.Name != "" {
+			desc = info.ID + " · " + desc
+		}
+		items = append(items, pickerItem{
+			label:    label,
+			desc:     desc,
+			keywords: info.ID + " " + info.Name + " " + info.Path,
+			value:    info,
+		})
+	}
+	p := newPicker("恢复会话", items, func(m *Model, item pickerItem) tea.Cmd {
+		info := item.value.(session.Info)
+		sess, err := session.Open(info.Path, m.cfg.Cwd)
+		if err != nil {
+			m.addError(err.Error())
+			return nil
+		}
+		m.cfg.Agent.AttachSession(sess)
+		m.blocks = nil
+		m.queue = m.cfg.Agent.QueueState()
+		m.current = nil
+		m.historyBuf = ""
+		m.lastAssistant = ""
+		m.reseed()
+		m.addNotice("resumed " + info.ID)
+		return nil
+	})
+	p.onKey = func(m *Model, key string) (bool, tea.Cmd) {
+		switch key {
+		case "ctrl+s":
+			if m.sessionSort == "modified" {
+				m.sessionSort = "name"
+			} else {
+				m.sessionSort = "modified"
+			}
+			m.picker = nil
+			return true, m.cmdResume("")
+		case "ctrl+f":
+			m.sessionNamedOnly = !m.sessionNamedOnly
+			m.picker = nil
+			return true, m.cmdResume("")
+		case "ctrl+r":
+			if len(p.filtered) == 0 {
+				return true, nil
+			}
+			info := p.filtered[p.index].value.(session.Info)
+			m.picker = nil
+			m.openPrompt("重命名会话", info.Name, func(name string) tea.Cmd {
+				if name == "" {
+					return m.cmdResume("")
+				}
+				if err := session.SetName(info.Path, name); err != nil {
+					m.addError("rename: " + err.Error())
+					return nil
+				}
+				m.addNotice("renamed " + info.ID + " → " + name)
+				return m.cmdResume("")
+			})
+			return true, nil
+		}
+		return false, nil
+	}
+	p.onDelete = func(m *Model, item pickerItem) tea.Cmd {
+		return m.confirmDeleteSession(item.value.(session.Info))
+	}
+	m.picker = p
+	return nil
+}
+
+func (m *Model) confirmDeleteSession(info session.Info) tea.Cmd {
+	label := info.Name
+	if label == "" {
+		label = info.ID
+	}
+	if info.ID == m.cfg.Agent.SessionID() {
+		m.addNotice("cannot delete the current session")
+		return nil
+	}
+	items := []pickerItem{
+		{label: "Cancel", desc: "保留这个会话", value: false},
+		{label: "Delete", desc: info.Path, value: true},
+	}
+	m.picker = newPicker("删除会话 "+label+"?", items, func(m *Model, item pickerItem) tea.Cmd {
+		if !item.value.(bool) {
+			m.picker = nil
+			return m.cmdResume("")
+		}
+		var err error
+		if trash, lookErr := exec.LookPath("trash"); lookErr == nil {
+			err = exec.Command(trash, info.Path).Run()
+		} else {
+			err = os.Remove(info.Path)
+		}
+		if err != nil {
+			m.addError("delete: " + err.Error())
+			return nil
+		}
+		m.addNotice("deleted " + label)
+		m.picker = nil
+		return m.cmdResume("")
+	})
+	return nil
+}
+
+func (m *Model) cmdTree(string) tea.Cmd {
+	entries, leaf := m.cfg.Agent.Tree()
+	if len(entries) == 0 {
+		m.addNotice("empty session")
+		return nil
+	}
+	children := map[string][]session.Entry{}
+	var roots []session.Entry
+	for _, entry := range entries {
+		if entry.ParentID == nil {
+			roots = append(roots, entry)
+		} else {
+			children[*entry.ParentID] = append(children[*entry.ParentID], entry)
+		}
+	}
+	var b strings.Builder
+	b.WriteString(m.theme.Accent.Bold(true).Render("会话树"))
+	b.WriteString("\n")
+	var walk func(entry session.Entry, depth int)
+	walk = func(entry session.Entry, depth int) {
+		marker := " "
+		if entry.ID == leaf {
+			marker = "*"
+		}
+		b.WriteString(fmt.Sprintf("%s%s %s  %s\n",
+			strings.Repeat("  ", depth), marker, entry.ID, entryLabel(entry)))
+		for _, child := range children[entry.ID] {
+			walk(child, depth+1)
+		}
+	}
+	for _, root := range roots {
+		walk(root, 0)
+	}
+	m.addInfo(strings.TrimRight(b.String(), "\n"))
+	return nil
+}
+
+type forkSummaryDoneMsg struct {
+	entry   string
+	summary string
+	err     error
+}
+
+func (m *Model) cmdFork(args string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	fields := strings.Fields(args)
+	if len(fields) == 0 {
+		m.addNotice("usage: /fork <entry-id> [说明]")
+		return nil
+	}
+	entry := fields[0]
+	note := strings.TrimSpace(strings.TrimPrefix(args, entry))
+	if m.cfg.BranchSummary.Enabled && !m.cfg.BranchSummary.SkipPrompt {
+		items := []pickerItem{
+			{label: "No", desc: "直接切换分支", value: false},
+			{label: "Yes", desc: "先把离开的分支压缩成摘要", value: true},
+		}
+		m.picker = newPicker("总结离开的分支?", items, func(m *Model, item pickerItem) tea.Cmd {
+			if !item.value.(bool) {
+				return m.performFork(entry)
+			}
+			return m.startForkSummary(entry, note)
+		})
+		return nil
+	}
+	return m.performFork(entry)
+}
+
+func (m *Model) performFork(entry string) tea.Cmd {
+	if err := m.cfg.Agent.Fork(entry); err != nil {
+		m.addError(err.Error())
+		return nil
+	}
+	m.blocks = nil
+	m.queue = m.cfg.Agent.QueueState()
+	m.current = nil
+	m.historyBuf = ""
+	m.lastAssistant = ""
+	m.reseed()
+	m.addNotice(fmt.Sprintf("forked at %s (%d messages)", entry, len(m.cfg.Agent.Messages())))
+	return nil
+}
+
+func (m *Model) startForkSummary(entry, note string) tea.Cmd {
+	m.status = "summarizing branch"
+	m.finishCurrent()
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		summary, err := m.cfg.Agent.ForkSummary(ctx, entry, note)
+		return forkSummaryDoneMsg{entry: entry, summary: summary, err: err}
+	}
+}
+
+func (m *Model) cmdCompact(note string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	m.status = "compacting"
+	return compactCmd(m.cfg.Agent, note)
+}
+
+func (m *Model) cmdSkills(string) tea.Cmd {
+	if len(m.cfg.Skills) == 0 {
+		m.addNotice("no skills (~/.agents/skills 或项目 .agents/skills)")
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString(m.theme.Accent.Bold(true).Render("技能"))
+	b.WriteString("\n")
+	for _, skill := range m.cfg.Skills {
+		b.WriteString("/skill:" + skill.Name + "\n")
+		b.WriteString(m.theme.Dim.Render("  "+skill.Description) + "\n")
+		b.WriteString(m.theme.Dim.Render("  "+skill.Path) + "\n")
+	}
+	m.addInfo(strings.TrimRight(b.String(), "\n"))
+	return nil
+}
+
+func (m *Model) cmdReload(string) tea.Cmd {
+	if m.cfg.Reload == nil {
+		m.addNotice("reload unavailable")
+		return nil
+	}
+	result := m.cfg.Reload()
+	m.cfg.Skills = result.Skills
+	m.cfg.Agents = result.Agents
+	m.paletteIndex = 0
+	m.addNotice(fmt.Sprintf("reloaded: %d context files, %d skills", len(result.Agents), len(result.Skills)))
+	for _, warning := range result.Warnings {
+		m.addNotice(warning)
+	}
+	return nil
+}
+
+func (m *Model) cmdName(args string) tea.Cmd {
+	if args == "" {
+		name := m.cfg.Agent.SessionName()
+		if name == "" {
+			m.addNotice("session has no name")
+		} else {
+			m.addNotice("session name: " + name)
+		}
+		return nil
+	}
+	if err := m.cfg.Agent.SetSessionName(args); err != nil {
+		m.addError(err.Error())
+		return nil
+	}
+	m.addNotice("session name: " + args)
+	return nil
+}
+
+func (m *Model) cmdCopy(string) tea.Cmd {
+	if m.lastAssistant == "" {
+		m.addNotice("nothing to copy")
+		return nil
+	}
+	m.addNotice(fmt.Sprintf("copied %d characters", len([]rune(m.lastAssistant))))
+	return tea.SetClipboard(m.lastAssistant)
+}
+
+func (m *Model) cmdSettings(string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	m.openSettings()
+	return nil
+}
+
+func (m *Model) cmdHotkeys(string) tea.Cmd {
+	lines := []string{m.theme.Accent.Bold(true).Render("快捷键")}
+	for _, row := range m.keymap.Lines() {
+		lines = append(lines, fmt.Sprintf("%-22s %s", row[0], m.theme.Dim.Render(row[1])))
+	}
+	lines = append(lines, m.theme.Dim.Render("自定义：~/.cappi/keybindings.json（action → 键或键数组，空数组禁用）"))
+	m.addInfo(strings.Join(lines, "\n"))
+	return nil
+}
+
+func (m *Model) cmdExport(args string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	src := m.cfg.Agent.SessionPath()
+	if src == "" {
+		m.addNotice("no session to export")
+		return nil
+	}
+	header, entries, err := session.ReadEntries(src)
+	if err != nil {
+		m.addError("export: " + err.Error())
+		return nil
+	}
+	args = strings.TrimSpace(args)
+	jsonl := false
+	if strings.HasPrefix(args, "--jsonl") {
+		jsonl = true
+		args = strings.TrimSpace(strings.TrimPrefix(args, "--jsonl"))
+	}
+	path := args
+	if path == "" {
+		name := "cappi-" + shortExportID(header.ID)
+		if jsonl {
+			name += ".jsonl"
+		} else {
+			name += ".html"
+		}
+		path = filepath.Join(m.cfg.Cwd, name)
+	}
+	if strings.HasSuffix(strings.ToLower(path), ".jsonl") {
+		jsonl = true
+	}
+	if jsonl {
+		err = session.ExportJSONL(path, header, entries)
+	} else {
+		err = session.ExportHTML(path, header, entries)
+	}
+	if err != nil {
+		m.addError("export: " + err.Error())
+		return nil
+	}
+	m.addNotice("exported " + path)
+	return nil
+}
+
+func shortExportID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func (m *Model) cmdImport(args string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	path := strings.TrimSpace(args)
+	if path == "" {
+		m.addNotice("usage: /import <path>")
+		return nil
+	}
+	header, _, err := session.ReadEntries(path)
+	if err != nil {
+		m.addError("import: " + err.Error())
+		return nil
+	}
+	if header.Cwd != m.cfg.Cwd {
+		if _, err := os.Stat(header.Cwd); err != nil {
+			items := []pickerItem{
+				{label: "Continue", desc: "保留会话 ID，使用当前目录继续", value: session.ImportContinue},
+				{label: "Fork", desc: "复制为新会话 ID，使用当前目录", value: session.ImportFork},
+				{label: "Cancel", desc: "不导入", value: nil},
+			}
+			m.picker = newPicker("原目录不可用（"+header.Cwd+"）", items, func(m *Model, item pickerItem) tea.Cmd {
+				mode, _ := item.value.(session.ImportMode)
+				if item.value == nil {
+					m.addNotice("import cancelled")
+					return nil
+				}
+				return m.finishImport(path, mode)
+			})
+			return nil
+		}
+	}
+	return m.finishImport(path, session.ImportContinue)
+}
+
+func (m *Model) finishImport(path string, mode session.ImportMode) tea.Cmd {
+	sess, err := session.Import(m.cfg.Home, m.cfg.Cwd, path, mode)
+	if err != nil {
+		m.addError("import: " + err.Error())
+		return nil
+	}
+	m.cfg.Agent.AttachSession(sess)
+	m.blocks = nil
+	m.queue = m.cfg.Agent.QueueState()
+	m.current = nil
+	m.historyBuf = ""
+	m.lastAssistant = ""
+	m.reseed()
+	m.addNotice("imported " + sess.ID())
+	return nil
+}
+
+func (m *Model) cmdClone(string) tea.Cmd {
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	if m.running {
+		m.addNotice("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	src := m.cfg.Agent.SessionPath()
+	if src == "" {
+		m.addNotice("no session to clone")
+		return nil
+	}
+	sess, err := session.CloneFrom(m.cfg.Home, m.cfg.Cwd, src)
+	if err != nil {
+		m.addError("clone: " + err.Error())
+		return nil
+	}
+	m.cfg.Agent.AttachSession(sess)
+	m.blocks = nil
+	m.queue = m.cfg.Agent.QueueState()
+	m.current = nil
+	m.historyBuf = ""
+	m.lastAssistant = ""
+	m.reseed()
+	m.addNotice("cloned to " + sess.ID())
+	return nil
+}
+
+func (m *Model) cmdQuit(string) tea.Cmd {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	return tea.Quit
+}
+
+func (m *Model) runSkill(skill prompt.Skill, args string) tea.Cmd {
+	data, err := os.ReadFile(skill.Path)
+	if err != nil {
+		m.addError("skill: " + err.Error())
+		return nil
+	}
+	promptText := fmt.Sprintf(
+		"The user explicitly invoked the skill %q. Follow its instructions for this request.\n\n<skill name=%q location=%q>\n%s\n</skill>",
+		skill.Name, skill.Name, skill.Path, strings.TrimSpace(string(data)))
+	if args != "" {
+		promptText += "\n\nUser request:\n" + args
+	}
+	display := args
+	if display == "" {
+		display = "(技能已加载)"
+	}
+	return m.submitDisplay(promptText, display, "skill:"+skill.Name)
+}
+
+func compactCmd(ag *agent.Agent, note string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		result, err := ag.Compact(ctx, note)
+		return compactDoneMsg{result: result, err: err}
+	}
+}
+
+func entryLabel(entry session.Entry) string {
+	switch entry.Type {
+	case session.EntryMessage:
+		if entry.Message == nil {
+			return "message"
+		}
+		role := string(entry.Message.Role)
+		if text := entry.Message.Text(); text != "" {
+			return role + ": " + truncate(firstLine(text), 60)
+		}
+		if calls := entry.Message.ToolCalls(); len(calls) > 0 {
+			return role + ": [tool calls]"
+		}
+		if len(entry.Message.Images()) > 0 {
+			return role + ": [image]"
+		}
+		return role
+	case session.EntryCompaction:
+		return "[compaction] " + truncate(firstLine(entry.Summary), 60)
+	case session.EntryBranchSummary:
+		return "[branch summary] " + truncate(firstLine(entry.Summary), 60)
+	case session.EntryModelChange:
+		return "[model] " + entry.Provider + "/" + entry.Model
+	case session.EntrySessionInfo:
+		return "[session] " + entry.Name
+	default:
+		return string(entry.Type)
+	}
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}

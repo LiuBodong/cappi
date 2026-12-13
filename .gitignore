@@ -1,0 +1,9 @@
+# 构建产物
+/cappi
+/dist/
+
+# 本地编辑器配置
+.qoder/settings.local.json
+
+# 临时文件
+*.log

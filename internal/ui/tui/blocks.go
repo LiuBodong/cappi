@@ -1,0 +1,502 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+
+	"cappi/internal/ai"
+	"cappi/internal/tools"
+)
+
+type blockKind int
+
+const (
+	blockUser blockKind = iota
+	blockAssistant
+	blockThinking
+	blockTool
+	blockNotice
+	blockError
+	blockInfo
+	blockWelcome
+	blockTelemetry
+)
+
+type block struct {
+	kind     blockKind
+	text     string
+	rendered string
+	skill    string
+	final    bool
+
+	toolID       string
+	toolName     string
+	toolArgs     string
+	toolStats    string
+	toolRaw      json.RawMessage
+	toolDone     bool
+	toolErr      bool
+	toolDetail   string
+	toolOutput   string
+	toolProgress string
+	toolDur      time.Duration
+	expanded     bool
+}
+
+const toolPreviewLines = 4
+
+func (m *Model) renderBlock(b *block) string {
+	width := m.width
+	if width <= 0 {
+		width = 80
+	}
+	switch b.kind {
+	case blockUser:
+		label := "› "
+		if b.skill != "" {
+			label = "› /" + b.skill + "  "
+		}
+		return m.theme.UserBg.Inherit(m.theme.Text).Width(width).Padding(0, 1).Render(label + b.text)
+	case blockAssistant:
+		if b.rendered != "" {
+			return b.rendered
+		}
+		return m.theme.Text.Render(b.text)
+	case blockThinking:
+		return m.renderThinking(b)
+	case blockTool:
+		return m.renderTool(b, width)
+	case blockNotice:
+		return m.theme.Yellow.Render("! " + b.text)
+	case blockError:
+		return m.theme.Red.Render("✗ " + b.text)
+	case blockInfo:
+		if b.rendered != "" {
+			return b.rendered
+		}
+		return m.theme.Text.Render(b.text)
+	case blockWelcome:
+		return m.renderWelcome(width)
+	case blockTelemetry:
+		return m.theme.Green.Render("✓ ") + m.theme.Dim.Render(b.text)
+	}
+	return b.text
+}
+
+func (m *Model) renderThinking(b *block) string {
+	if !m.hideThinking {
+		text := "… " + strings.ReplaceAll(b.text, "\n", "\n  ")
+		return m.theme.Dim.Italic(true).Render(text)
+	}
+	peekLines := m.ui.ThinkingPeek.Lines
+	status := m.spinner.View()
+	if b.final {
+		status = m.theme.Green.Render(m.glyphs.Done)
+	}
+	header := m.theme.Dim.Render(m.glyphs.Thinking+" think") + " " + status
+	if peekLines <= 0 {
+		return header
+	}
+	lines := nonEmptyLines(b.text)
+	if len(lines) == 0 {
+		return header
+	}
+	start := len(lines) - peekLines
+	if start < 0 {
+		start = 0
+	}
+	width := max(16, m.contentWidth()-lipgloss.Width(header)-2)
+	var out strings.Builder
+	out.WriteString(header)
+	for _, line := range lines[start:] {
+		out.WriteString("\n  ")
+		out.WriteString(m.theme.Dim.Render(truncate(line, width)))
+	}
+	return out.String()
+}
+
+func nonEmptyLines(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	return out
+}
+
+func (m *Model) renderTool(b *block, width int) string {
+	if m.ui.ToolView.Mode == "native" || slicesContains(m.ui.ToolView.Exclude, b.toolName) {
+		return m.renderToolNative(b, width)
+	}
+
+	symbol := m.toolSymbol(b)
+	title := symbol + " " + m.theme.Bold.Render(b.toolName) + "(" + m.theme.Muted.Render(b.toolArgs) + ")"
+	status := m.theme.Yellow.Render("running")
+	if b.toolDone {
+		status = m.theme.Green.Render("Done")
+		if b.toolErr {
+			status = m.theme.Red.Render("Failed")
+		}
+	}
+	detail := b.toolStats
+	if detail == "" {
+		detail = b.toolDetail
+	}
+	if b.toolDone && detail != "" {
+		status += m.theme.Dim.Render(" · " + detail)
+	}
+	if b.toolDone && b.toolDur > 0 {
+		status += m.theme.Dim.Render(" · " + formatDuration(b.toolDur))
+	}
+	summary := m.theme.Dim.Render("  "+m.glyphs.ToolResult+"  ") + status
+
+	var out strings.Builder
+	out.WriteString(title)
+	out.WriteString("\n")
+	out.WriteString(summary)
+
+	if !b.toolDone && b.toolProgress != "" {
+		for _, line := range tailLines(b.toolProgress, 3) {
+			out.WriteString("\n")
+			out.WriteString(m.theme.Dim.Render("    " + truncate(line, max(8, width-4))))
+		}
+		return out.String()
+	}
+
+	if diff := m.renderDiffPreview(b, width); diff != "" {
+		out.WriteString("\n")
+		out.WriteString(diff)
+		return out.String()
+	}
+
+	output := strings.TrimRight(b.toolOutput, "\n")
+	if output == "" {
+		return out.String()
+	}
+	lines := strings.Split(output, "\n")
+	limit := toolPreviewLines
+	if m.expanded || b.expanded {
+		limit = len(lines)
+	}
+	for i := 0; i < len(lines) && i < limit; i++ {
+		out.WriteString("\n")
+		out.WriteString(m.theme.Dim.Render("    " + truncate(lines[i], max(8, width-4))))
+	}
+	if limit < len(lines) {
+		out.WriteString("\n")
+		out.WriteString(m.theme.Dim.Render(fmt.Sprintf("    … %d more lines (ctrl+o to expand)", len(lines)-limit)))
+	}
+	return out.String()
+}
+
+func slicesContains(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) toolSymbol(b *block) string {
+	if b.toolDone {
+		if b.toolErr {
+			return m.theme.Red.Render(m.glyphs.Deleted)
+		}
+		return m.theme.Green.Render(m.glyphs.Done)
+	}
+	// 运行中状态点每秒在 accent / dim 间脉动；spinner 的 tick 会持续触发重绘。
+	if time.Now().Unix()%2 == 0 {
+		return m.theme.Accent.Render(m.glyphs.ToolCall)
+	}
+	return m.theme.Dim.Render(m.glyphs.ToolCall)
+}
+
+func (m *Model) renderToolNative(b *block, width int) string {
+	style := m.theme.ToolPendingBg
+	if b.toolDone {
+		style = m.theme.ToolSuccessBg
+		if b.toolErr {
+			style = m.theme.ToolErrorBg
+		}
+	}
+	header := m.toolSymbol(b) + " " + m.theme.Bold.Render(b.toolName) + " " + m.theme.Muted.Render(b.toolArgs)
+	lines := []string{header}
+	if detail := firstNonEmpty(b.toolStats, b.toolDetail); detail != "" && b.toolDone {
+		lines = append(lines, m.theme.Dim.Render(detail+" · "+formatDuration(b.toolDur)))
+	}
+	limit := toolPreviewLines + 2
+	if m.expanded || b.expanded {
+		limit = 40
+	}
+	if diff := m.renderDiffPreview(b, width-4); diff != "" {
+		for i, line := range strings.Split(diff, "\n") {
+			if i >= limit {
+				break
+			}
+			lines = append(lines, line)
+		}
+	} else if output := strings.TrimRight(b.toolOutput, "\n"); output != "" {
+		for i, line := range strings.Split(output, "\n") {
+			if i >= limit {
+				lines = append(lines, m.theme.Dim.Render(fmt.Sprintf("… %d more lines", len(strings.Split(output, "\n"))-limit)))
+				break
+			}
+			lines = append(lines, m.theme.Dim.Render(truncate(line, max(8, width-8))))
+		}
+	}
+	return style.Width(width).Padding(0, 1).Render(strings.Join(lines, "\n"))
+}
+
+func tailLines(text string, n int) []string {
+	lines := nonEmptyLines(text)
+	if len(lines) <= n {
+		return lines
+	}
+	return lines[len(lines)-n:]
+}
+
+func (m *Model) renderWelcome(width int) string {
+	level := m.cfg.Agent.ThinkingLevel()
+	meta := m.cfg.Model
+	if level != "" {
+		meta += " · think " + level
+	}
+	left := []string{
+		m.theme.Text.Render("终端编码智能体"),
+		"",
+		m.theme.Muted.Render(meta),
+		m.theme.Dim.Render(m.displayPath(max(16, width-8))),
+	}
+	right := []string{m.theme.Bold.Render("Commands")}
+	for _, item := range [][2]string{
+		{"/help", "命令"},
+		{"/skills", "技能"},
+		{"/model", "模型"},
+		{"/reload", "重载"},
+		{"/quit", "退出"},
+	} {
+		right = append(right, m.theme.Accent.Render(item[0])+" "+m.theme.Dim.Render(item[1]))
+	}
+
+	inner := width - 4
+	var lines []string
+	if inner >= 64 {
+		rightWidth := 0
+		for _, line := range right {
+			rightWidth = max(rightWidth, lipgloss.Width(line))
+		}
+		leftWidth := inner - rightWidth - 3
+		rows := max(len(left), len(right))
+		for i := 0; i < rows; i++ {
+			l, r := "", ""
+			if i < len(left) {
+				l = left[i]
+			}
+			if i < len(right) {
+				r = right[i]
+			}
+			lines = append(lines, padWidth(l, leftWidth)+"   "+r)
+		}
+	} else {
+		lines = append(lines, left...)
+		lines = append(lines, "")
+		lines = append(lines, right...)
+	}
+
+	if len(m.cfg.Agents) > 0 || len(m.cfg.Skills) > 0 {
+		lines = append(lines, "")
+	}
+	if len(m.cfg.Agents) > 0 {
+		paths := make([]string, 0, len(m.cfg.Agents))
+		for _, instruction := range m.cfg.Agents {
+			paths = append(paths, instruction.Path)
+		}
+		lines = append(lines, m.theme.Accent.Render("[Context]")+" "+m.theme.Dim.Render(truncate(strings.Join(paths, "  "), max(16, inner-11))))
+	}
+	if len(m.cfg.Skills) > 0 {
+		names := make([]string, 0, len(m.cfg.Skills))
+		for _, skill := range m.cfg.Skills {
+			names = append(names, skill.Name)
+		}
+		lines = append(lines, m.theme.Accent.Render("[Skills]")+" "+m.theme.Dim.Render(truncate(strings.Join(names, ", "), max(16, inner-10))))
+	}
+
+	return strings.Join(panel("cappi "+m.cfg.Version, "", lines, width, m.theme.Border), "\n")
+}
+
+func (m *Model) displayFullPath(maxWidth int) string {
+	path := m.cfg.Cwd
+	if lipgloss.Width(path) <= maxWidth {
+		return path
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) > 3 {
+		path = strings.Join(parts[:2], "/") + "/…/" + strings.Join(parts[len(parts)-2:], "/")
+	}
+	return path
+}
+
+func (m *Model) displayPath(maxWidth int) string {
+	path := m.cfg.Cwd
+	userHome := m.cfg.UserHome
+	if userHome == "" {
+		userHome = m.cfg.Home
+	}
+	if userHome != "" && strings.HasPrefix(path, userHome) {
+		path = "~" + strings.TrimPrefix(path, userHome)
+	}
+	if lipgloss.Width(path) <= maxWidth {
+		return path
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) > 3 {
+		path = strings.Join(parts[:2], "/") + "/…/" + strings.Join(parts[len(parts)-2:], "/")
+	}
+	return path
+}
+
+func toolSummary(call ai.ToolCall) string {
+	var args struct {
+		Path    string `json:"path"`
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+		return ""
+	}
+	if args.Path != "" {
+		return args.Path
+	}
+	if args.Command != "" {
+		return truncate(strings.Join(strings.Fields(args.Command), " "), 72)
+	}
+	return ""
+}
+
+// toolCallStats 从调用参数里提取行数统计，比如 edit 的 +N -M、write 的行数。
+func toolCallStats(call ai.ToolCall) string {
+	switch call.Name {
+	case "edit":
+		var args struct {
+			Edits []struct {
+				OldText string `json:"oldText"`
+				NewText string `json:"newText"`
+			} `json:"edits"`
+		}
+		if json.Unmarshal(call.Arguments, &args) == nil && len(args.Edits) > 0 {
+			added, removed := 0, 0
+			for _, edit := range args.Edits {
+				added += countLines(edit.NewText)
+				removed += countLines(edit.OldText)
+			}
+			return fmt.Sprintf("+%d -%d", added, removed)
+		}
+	case "write":
+		var args struct {
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(call.Arguments, &args) == nil {
+			return pluralLines(countLines(args.Content))
+		}
+	}
+	return ""
+}
+
+func countLines(text string) int {
+	if text == "" {
+		return 0
+	}
+	return strings.Count(strings.TrimRight(text, "\n"), "\n") + 1
+}
+
+func pluralLines(n int) string {
+	if n == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", n)
+}
+
+func toolDetailText(name string, details map[string]any) string {
+	if details == nil {
+		return ""
+	}
+	if image, ok := details["image"].(string); ok {
+		return "[image " + image + "]"
+	}
+	if name == "bash" {
+		if noOutput, ok := details["noOutput"].(bool); ok && noOutput {
+			return "no output"
+		}
+	}
+	if name == "edit" {
+		added, _ := details["added"].(int)
+		removed, _ := details["removed"].(int)
+		if added > 0 || removed > 0 {
+			return fmt.Sprintf("+%d -%d", added, removed)
+		}
+	}
+	truncated, _ := details["truncated"].(string)
+	lines, hasLines := details["lines"].(int)
+	if hasLines {
+		var summary string
+		if total, ok := details["totalLines"].(int); ok && total > lines {
+			summary = fmt.Sprintf("%d/%d lines", lines, total)
+		} else {
+			switch {
+			case name == "read" && lines == 0:
+				summary = "empty"
+			case name == "bash" && lines == 0:
+				summary = "no output"
+			default:
+				summary = pluralLines(lines)
+			}
+		}
+		if truncated != "" {
+			summary += " · truncated by " + truncated
+		}
+		return summary
+	}
+	if truncated != "" {
+		return "truncated by " + truncated
+	}
+	if replacements, ok := details["replacements"].(int); ok {
+		return fmt.Sprintf("%d replacements", replacements)
+	}
+	return ""
+}
+
+func resultText(result tools.Result) string {
+	var b strings.Builder
+	for _, part := range result.Content {
+		if part.Type == ai.BlockText {
+			b.WriteString(part.Text)
+		}
+	}
+	return b.String()
+}
+
+func formatDuration(d time.Duration) string {
+	if d < time.Millisecond {
+		return "<1ms"
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+func truncate(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max]) + "..."
+}
