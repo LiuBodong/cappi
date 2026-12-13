@@ -31,6 +31,7 @@ type block struct {
 	text          string
 	rendered      string
 	renderedWidth int
+	renderedBytes int
 	renderedAt    time.Time
 	copies        []codeCopy
 	lineStart     int
@@ -55,6 +56,10 @@ const (
 	toolPreviewLines = 4
 	// streamRenderInterval 限制流式消息重排 Markdown 的频率，避免每个 delta 都全量渲染。
 	streamRenderInterval = 150 * time.Millisecond
+
+	// interruptTag 是取消时写进会话的消息标签，界面只显示 interruptText。
+	interruptTag  = "<user_interrupt>"
+	interruptText = "用户取消"
 )
 
 func (m *Model) renderBlock(b *block) string {
@@ -71,7 +76,8 @@ func (m *Model) renderBlock(b *block) string {
 		return m.theme.UserBg.Inherit(m.theme.Text).Width(width).Padding(0, 1).Render(label + b.text)
 	case blockAssistant:
 		width := m.contentWidth()
-		if b.rendered != "" && b.renderedWidth == width {
+		// 文本还在增长时不能只按宽度命中缓存，否则整段流式输出都停在第一次的渲染结果。
+		if b.rendered != "" && b.renderedWidth == width && b.renderedBytes == len(b.text) {
 			return b.rendered
 		}
 		// 流式期间按固定间隔重排 Markdown；宽度变化或消息定稿时立即重排。
@@ -80,6 +86,7 @@ func (m *Model) renderBlock(b *block) string {
 			b.rendered = rendered.text
 			b.copies = rendered.copies
 			b.renderedWidth = width
+			b.renderedBytes = len(b.text)
 			b.renderedAt = time.Now()
 		}
 		if b.rendered != "" {
@@ -87,7 +94,20 @@ func (m *Model) renderBlock(b *block) string {
 		}
 		return m.theme.Text.Render(b.text)
 	case blockThinking:
-		return m.renderThinking(b)
+		if m.hideThinking {
+			return m.renderThinking(b)
+		}
+		// 思考块是原始文本，每个 delta 都重排代价很高；和 Markdown 一样限量刷新。
+		if b.rendered != "" && b.renderedWidth == m.width && b.renderedBytes == len(b.text) {
+			return b.rendered
+		}
+		if b.final || b.rendered == "" || time.Since(b.renderedAt) >= streamRenderInterval {
+			b.rendered = m.renderThinking(b)
+			b.renderedWidth = m.width
+			b.renderedBytes = len(b.text)
+			b.renderedAt = time.Now()
+		}
+		return b.rendered
 	case blockTool:
 		return m.renderTool(b, width)
 	case blockNotice:
@@ -109,8 +129,20 @@ func (m *Model) renderBlock(b *block) string {
 
 func (m *Model) renderThinking(b *block) string {
 	if !m.hideThinking {
-		text := "… " + strings.ReplaceAll(b.text, "\n", "\n  ")
-		return m.theme.Dim.Italic(true).Render(text)
+		// 思考内容是原始文本，模型偶尔会输出一长串空行。逐行渲染非空行，
+		// 既不会留下大片空白，也不会被多行样式对齐补成整行空格。
+		style := m.theme.Dim.Italic(true)
+		lines := nonBlankLines(b.text)
+		if len(lines) == 0 {
+			return style.Render("… ")
+		}
+		var out strings.Builder
+		out.WriteString(style.Render("… " + lines[0]))
+		for _, line := range lines[1:] {
+			out.WriteString("\n  ")
+			out.WriteString(style.Render(line))
+		}
+		return out.String()
 	}
 	peekLines := m.ui.ThinkingPeek.Lines
 	status := m.spinner.View()
@@ -137,6 +169,19 @@ func (m *Model) renderThinking(b *block) string {
 		out.WriteString(m.theme.Dim.Render(truncate(line, width)))
 	}
 	return out.String()
+}
+
+// nonBlankLines 丢掉空白行和行尾空白，保留行首缩进，供思考块紧凑显示。
+func nonBlankLines(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 func nonEmptyLines(text string) []string {

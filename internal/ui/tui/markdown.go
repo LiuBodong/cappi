@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"charm.land/glamour/v2"
+	glamouransi "charm.land/glamour/v2/ansi"
+	glamourstyles "charm.land/glamour/v2/styles"
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/formatters"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -43,12 +45,8 @@ func renderMarkdown(text string, width int, dark, withCopy bool) markdownRender 
 		width = 20
 	}
 	theme := themeFor(dark)
-	style := "dark"
-	if !dark {
-		style = "light"
-	}
 	renderer, err := glamour.NewTermRenderer(
-		glamour.WithStandardStyle(style),
+		glamour.WithStyles(markdownStyles(dark)),
 		glamour.WithWordWrap(width),
 	)
 	if err != nil {
@@ -94,6 +92,27 @@ func renderMarkdown(text string, width int, dark, withCopy bool) markdownRender 
 		appendSegment(strings.Split(rendered, "\n"))
 	}
 	return markdownRender{text: strings.Join(out, "\n"), copies: copies}
+}
+
+// markdownStyles 基于内置深浅样式，重写标题样式：内置样式会把 "## " /
+// "### " 原样打出来，且 H2~H6 没有层级差异。这里去掉前缀，改用主题配色给
+// 每一级不同的颜色，前三级加粗、后两级不加粗，层级一眼就能看出来。
+func markdownStyles(dark bool) glamouransi.StyleConfig {
+	cfg := glamourstyles.DarkStyleConfig
+	colors := [5]string{"#c69ae8", "#7db8e8", "#7ed0a8", "#d6df7e", "#6f7482"}
+	if !dark {
+		cfg = glamourstyles.LightStyleConfig
+		colors = [5]string{"#8a4dab", "#2b5fa8", "#1f7a54", "#8a7a12", "#8a8f9c"}
+	}
+	ptr := func(s string) *string { return &s }
+	bold := func(v bool) *bool { return &v }
+	headings := []*glamouransi.StyleBlock{&cfg.H2, &cfg.H3, &cfg.H4, &cfg.H5, &cfg.H6}
+	for i, h := range headings {
+		h.Prefix = ""
+		h.Color = ptr(colors[i])
+		h.Bold = bold(i < 3)
+	}
+	return cfg
 }
 
 type mdSegment struct {

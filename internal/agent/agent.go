@@ -18,10 +18,12 @@ type Session interface {
 	AppendMessage(ai.Message) error
 	AppendModelChange(provider, model string) error
 	AppendSessionInfo(name string) error
+	AppendLabel(targetID, label string) error
 	Context() []ai.Message
 	Entries() []session.Entry
 	PathEntries() []session.Entry
 	Fork(entryID string) error
+	ResetLeaf()
 	LeafID() string
 	AppendCompaction(summary, firstKeptEntryID string, tokensBefore int, details map[string]any) error
 	AppendBranchSummary(summary string, details map[string]any) error
@@ -80,6 +82,7 @@ type Agent struct {
 	compactNoGain    int
 	lastInput        int
 	lastRequestLen   int
+	contextTokens    int
 
 	retryAttempts int
 	retryBase     time.Duration
@@ -90,6 +93,9 @@ type Agent struct {
 	queueSeq     uint64
 	steeringMode QueueMode
 	followUpMode QueueMode
+
+	// runMu 串行化整个回合：取消后的收尾（写中断消息）必须早于下一轮开始。
+	runMu sync.Mutex
 
 	// Emit 接收运行事件。工具进度来自并行工具 goroutine，实现必须保证并发安全。
 	Emit func(Event)
@@ -246,6 +252,7 @@ func (a *Agent) AttachSession(sess Session) {
 	}
 	a.compactNoGain = 0
 	a.autoCompact = a.compactEnabled
+	a.refreshContextTokens()
 }
 
 func (a *Agent) SetSystemPrompt(system string) {
@@ -304,6 +311,7 @@ func (a *Agent) SetModel(provider ai.Provider, model ModelConfig, thinkingLevel 
 	a.ConfigureThinking(thinkingLevel, model.ThinkingLevelMap)
 	a.setLastInput(0)
 	a.lastRequestLen = 0
+	// 换模型不改变历史；保留已有的上下文估算，底栏按新窗口重新算百分比。
 	if a.sess != nil {
 		return a.sess.AppendModelChange(model.Provider, model.ID)
 	}
@@ -320,7 +328,39 @@ func (a *Agent) Fork(entryID string) error {
 	a.history = a.sess.Context()
 	a.setLastInput(0)
 	a.lastRequestLen = 0
+	a.refreshContextTokens()
 	return nil
+}
+
+// ResetLeaf 把 leaf 移到所有条目之前，下一条消息将成为新的根。
+func (a *Agent) ResetLeaf() {
+	if a.sess == nil {
+		return
+	}
+	a.sess.ResetLeaf()
+	a.history = a.sess.Context()
+	a.setLastInput(0)
+	a.lastRequestLen = 0
+	a.refreshContextTokens()
+}
+
+// ForkBefore 把 leaf 移到目标条目的父节点；目标为根时移到所有条目之前。
+// 用于把用户消息放回输入框：原用户消息不再留在活跃路径里。
+func (a *Agent) ForkBefore(entryID string) error {
+	if a.sess == nil {
+		return fmt.Errorf("no session")
+	}
+	for _, entry := range a.sess.Entries() {
+		if entry.ID != entryID {
+			continue
+		}
+		if entry.ParentID == nil || *entry.ParentID == "" {
+			a.ResetLeaf()
+			return nil
+		}
+		return a.Fork(*entry.ParentID)
+	}
+	return fmt.Errorf("entry %q not found", entryID)
 }
 
 // ForkSummary 把即将离开的分支压缩成 branch_summary 条目，再切到目标条目。
@@ -328,8 +368,8 @@ func (a *Agent) ForkSummary(ctx context.Context, entryID, note string) (string, 
 	if a.sess == nil {
 		return "", fmt.Errorf("no session")
 	}
-	current := a.sess.PathEntries()
-	summary, err := compact.SummarizeEntries(ctx, a.provider, current, note)
+	tail := session.BranchEntriesAfter(a.sess.Entries(), a.sess.LeafID(), entryID)
+	summary, err := a.summarizeBranch(ctx, tail, note)
 	if err != nil {
 		return "", err
 	}
@@ -344,7 +384,66 @@ func (a *Agent) ForkSummary(ctx context.Context, entryID, note string) (string, 
 	a.history = a.sess.Context()
 	a.setLastInput(0)
 	a.lastRequestLen = 0
+	a.refreshContextTokens()
 	return summary, nil
+}
+
+// ForkBeforeSummary 与 ForkSummary 类似，但把 leaf 移到目标条目的父节点。
+// 用于从树里回退到一条用户消息：摘要挂在目标之前，原文随后放回输入框。
+func (a *Agent) ForkBeforeSummary(ctx context.Context, entryID, note string) (string, error) {
+	if a.sess == nil {
+		return "", fmt.Errorf("no session")
+	}
+	entries := a.sess.Entries()
+	forkPoint := ""
+	found := false
+	for _, entry := range entries {
+		if entry.ID != entryID {
+			continue
+		}
+		found = true
+		if entry.ParentID != nil {
+			forkPoint = *entry.ParentID
+		}
+		break
+	}
+	if !found {
+		return "", fmt.Errorf("entry %q not found", entryID)
+	}
+	tail := session.BranchEntriesAfter(entries, a.sess.LeafID(), forkPoint)
+	summary, err := a.summarizeBranch(ctx, tail, note)
+	if err != nil {
+		return "", err
+	}
+	if err := a.ForkBefore(entryID); err != nil {
+		return "", err
+	}
+	if summary != "" {
+		if err := a.sess.AppendBranchSummary(summary, map[string]any{"forkedFrom": entryID}); err != nil {
+			return "", err
+		}
+	}
+	a.history = a.sess.Context()
+	a.setLastInput(0)
+	a.lastRequestLen = 0
+	a.refreshContextTokens()
+	return summary, nil
+}
+
+// summarizeBranch 只对离开的尾部调用模型；没有可总结的内容时直接返回空摘要。
+func (a *Agent) summarizeBranch(ctx context.Context, entries []session.Entry, note string) (string, error) {
+	if len(entries) == 0 {
+		return "", nil
+	}
+	return compact.SummarizeEntries(ctx, a.provider, entries, note)
+}
+
+// AppendLabel 给指定条目打标签；空标签表示清除。标签是普通树节点，不进入模型上下文。
+func (a *Agent) AppendLabel(targetID, label string) error {
+	if a.sess == nil {
+		return fmt.Errorf("no session")
+	}
+	return a.sess.AppendLabel(targetID, label)
 }
 
 func (a *Agent) Tree() ([]session.Entry, string) {
@@ -405,6 +504,27 @@ func (a *Agent) LastInputTokens() int {
 	return a.lastInput
 }
 
+// ContextTokens 返回当前上下文大小的估算值。压缩、换模型、回退后没有真实
+// 请求用量时按消息内容重算，底栏不会掉回 0%。
+func (a *Agent) ContextTokens() int {
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
+	return a.contextTokens
+}
+
+// refreshContextTokens 在历史变化后重算上下文大小；由 agent goroutine 或
+// 空闲时的会话操作调用。
+func (a *Agent) refreshContextTokens() {
+	a.statsMu.Lock()
+	last := a.lastInput
+	reqLen := a.lastRequestLen
+	a.statsMu.Unlock()
+	tokens := compact.EstimateContext(a.history, last, reqLen)
+	a.statsMu.Lock()
+	a.contextTokens = tokens
+	a.statsMu.Unlock()
+}
+
 func (a *Agent) SessionInfo() (label, path string, messages int) {
 	if a.sess == nil {
 		return "none", "", 0
@@ -419,6 +539,7 @@ func (a *Agent) Reset() error {
 	a.lastRequestLen = 0
 	a.compactNoGain = 0
 	a.autoCompact = a.compactEnabled
+	a.refreshContextTokens()
 	if a.sess != nil {
 		if err := a.sess.New(); err != nil {
 			return err
@@ -447,6 +568,7 @@ func (a *Agent) Compact(ctx context.Context, note string) (CompactResult, error)
 		a.history = a.sess.Context()
 		a.setLastInput(0)
 		a.lastRequestLen = 0
+		a.refreshContextTokens()
 	}
 	return CompactResult{
 		Compacted:    result.Compacted,
@@ -469,13 +591,20 @@ func (a *Agent) Run(ctx context.Context, prompt string) (ai.Message, error) {
 	return a.RunMessage(ctx, ai.UserMessage(prompt))
 }
 
+// interruptNotice 是取消后写进会话的消息。用标签包住，界面重放时显示成
+// 一条「用户取消」提示，而不是把它当成用户真的输入了一段文本。
+const interruptNotice = "<user_interrupt>用户取消了本次回答，请等待用户的下一条指示。</user_interrupt>"
+
 // RunMessage 接受带图片等附加块的完整用户消息。
 func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Message, err error) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	a.emit(AgentStart{})
 	defer func() {
 		if ctx.Err() != nil {
 			// D1：中断后保留 steering 便于重试，丢弃 follow-up 避免自动续跑。
 			a.ClearFollowUps()
+			a.recordInterrupt()
 		}
 		a.emit(AgentEnd{Messages: a.history, Err: err})
 	}()
@@ -484,6 +613,7 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 	if err := a.persist(user); err != nil {
 		return ai.Message{}, err
 	}
+	a.refreshContextTokens()
 
 	if a.registry != nil {
 		a.registry.OnProgress = func(callID string, partial tools.Partial) {
@@ -519,8 +649,8 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 			}
 		}
 		if chatErr != nil {
-			a.setLastInput(0)
-			a.lastRequestLen = 0
+			// 请求失败或被取消时上下文并没有变化，保留上一次的输入 token；
+			// 清零会让底栏在 Esc 之后掉回 0%，上下文条也失去原来的颜色。
 			return ai.Message{}, chatErr
 		}
 		a.setLastInput(reply.Usage.Input)
@@ -529,6 +659,7 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 		if err := a.persist(reply); err != nil {
 			return ai.Message{}, err
 		}
+		a.refreshContextTokens()
 		a.addUsage(reply)
 		a.emit(MessageEnd{Message: reply})
 
@@ -588,6 +719,21 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 	return ai.Message{}, fmt.Errorf("reached max turns (%d)", a.maxTurns)
 }
 
+// recordInterrupt 把取消动作作为一条用户消息留在会话里，下一轮模型就能看到
+// 上一轮是被打断的，而不是自己说完了一半。
+func (a *Agent) recordInterrupt() {
+	msg := ai.Message{
+		Role:      ai.RoleUser,
+		Content:   []ai.Block{{Type: ai.BlockText, Text: interruptNotice}},
+		Timestamp: time.Now().UnixMilli(),
+	}
+	a.history = append(a.history, msg)
+	if err := a.persist(msg); err != nil {
+		a.emit(Notice{Text: "failed to record interrupt: " + err.Error()})
+	}
+	a.refreshContextTokens()
+}
+
 func (a *Agent) chat(ctx context.Context, req ai.Request) (ai.Message, error) {
 	attempts := a.retryAttempts
 	if attempts <= 0 {
@@ -642,6 +788,7 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 		a.history = a.sess.Context()
 		a.setLastInput(0)
 		a.lastRequestLen = 0
+		a.refreshContextTokens()
 		a.compactNoGain = 0
 		a.emit(Notice{Text: fmt.Sprintf("compacted context: %d -> %d tokens", result.TokensBefore, result.TokensAfter)})
 		if result.TokensAfter > a.contextWindow-a.reserveTokens {
@@ -668,6 +815,7 @@ func (a *Agent) appendResults(results []tools.CallResult) ([]ai.Message, error) 
 		}
 		messages = append(messages, result.Message)
 	}
+	a.refreshContextTokens()
 	return messages, nil
 }
 

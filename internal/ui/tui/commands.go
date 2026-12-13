@@ -14,6 +14,7 @@ import (
 	"charm.land/bubbletea/v2"
 
 	"cappi/internal/agent"
+	"cappi/internal/ai"
 	"cappi/internal/prompt"
 	"cappi/internal/session"
 )
@@ -169,6 +170,9 @@ func (m *Model) applyModel(selector string) (ModelInfo, error) {
 	m.cfg.Model = info.Label
 	m.cfg.Provider = info.Provider
 	m.cfg.Cost = info.Cost
+	if info.ContextWindow > 0 {
+		m.cfg.ContextWindow = info.ContextWindow
+	}
 	return info, nil
 }
 
@@ -423,40 +427,96 @@ func (m *Model) confirmDeleteSession(info session.Info) tea.Cmd {
 	return nil
 }
 
+func shortID(id string) string {
+	runes := []rune(id)
+	if len(runes) > 8 {
+		return string(runes[:8])
+	}
+	return id
+}
+
 func (m *Model) cmdTree(string) tea.Cmd {
-	entries, leaf := m.cfg.Agent.Tree()
-	if len(entries) == 0 {
-		m.addWarn("empty session")
+	return m.openTree()
+}
+
+// performTreeRewind 从对话树回退。若目标是一条用户消息，leaf 移到它之前，
+// 并把原文放回输入框，方便直接编辑后重新发送（与 pi 的 /tree 行为一致）。
+func (m *Model) performTreeRewind(entryID string) tea.Cmd {
+	entries, _ := m.cfg.Agent.Tree()
+	var target *session.Entry
+	for i := range entries {
+		if entries[i].ID == entryID {
+			target = &entries[i]
+			break
+		}
+	}
+	before := target != nil && target.Type == session.EntryMessage &&
+		target.Message != nil && target.Message.Role == ai.RoleUser &&
+		strings.TrimSpace(target.Message.Text()) != ""
+	editor := ""
+	if before {
+		editor = target.Message.Text()
+	}
+	if m.cfg.BranchSummary.Enabled && !m.cfg.BranchSummary.SkipPrompt {
+		return m.confirmTreeRewind(entryID, before, editor)
+	}
+	return m.applyTreeRewind(entryID, before, editor)
+}
+
+// confirmTreeRewind 询问是否把离开的分支压缩成摘要；默认不调用模型。
+func (m *Model) confirmTreeRewind(entry string, before bool, editor string) tea.Cmd {
+	items := []pickerItem{
+		{label: "No", desc: "直接切换分支", value: false},
+		{label: "Yes", desc: "先把离开的分支压缩成摘要", value: true},
+	}
+	m.picker = newPicker("总结离开的分支?", items, func(m *Model, item pickerItem) tea.Cmd {
+		if !item.value.(bool) {
+			return m.applyTreeRewind(entry, before, editor)
+		}
+		m.status = "summarizing branch"
+		m.finishCurrent()
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			var summary string
+			var err error
+			if before {
+				summary, err = m.cfg.Agent.ForkBeforeSummary(ctx, entry, "")
+			} else {
+				summary, err = m.cfg.Agent.ForkSummary(ctx, entry, "")
+			}
+			return forkSummaryDoneMsg{entry: entry, summary: summary, err: err, editor: editor, before: before}
+		}
+	})
+	return nil
+}
+
+// applyTreeRewind 移动 leaf 并重建转写区；before 为真时把原文放回输入框。
+func (m *Model) applyTreeRewind(entryID string, before bool, editor string) tea.Cmd {
+	var err error
+	if before {
+		err = m.cfg.Agent.ForkBefore(entryID)
+	} else {
+		err = m.cfg.Agent.Fork(entryID)
+	}
+	if err != nil {
+		m.addError(err.Error())
 		return nil
 	}
-	children := map[string][]session.Entry{}
-	var roots []session.Entry
-	for _, entry := range entries {
-		if entry.ParentID == nil {
-			roots = append(roots, entry)
-		} else {
-			children[*entry.ParentID] = append(children[*entry.ParentID], entry)
-		}
+	m.blocks = nil
+	m.queue = m.cfg.Agent.QueueState()
+	m.current = nil
+	m.historyBuf = ""
+	m.lastAssistant = ""
+	m.reseed()
+	if before {
+		m.editor.SetValue(editor)
+		m.addSuccess("已回退到该消息之前，可直接编辑并重新发送")
+	} else {
+		m.addSuccess("已切换分支")
 	}
-	var b strings.Builder
-	b.WriteString(m.theme.Accent.Bold(true).Render("会话树"))
-	b.WriteString("\n")
-	var walk func(entry session.Entry, depth int)
-	walk = func(entry session.Entry, depth int) {
-		marker := " "
-		if entry.ID == leaf {
-			marker = "*"
-		}
-		b.WriteString(fmt.Sprintf("%s%s %s  %s\n",
-			strings.Repeat("  ", depth), marker, entry.ID, entryLabel(entry)))
-		for _, child := range children[entry.ID] {
-			walk(child, depth+1)
-		}
-	}
-	for _, root := range roots {
-		walk(root, 0)
-	}
-	m.addInfo(strings.TrimRight(b.String(), "\n"))
+	m.paletteIndex = 0
+	m.layout()
 	return nil
 }
 
@@ -464,6 +524,8 @@ type forkSummaryDoneMsg struct {
 	entry   string
 	summary string
 	err     error
+	editor  string
+	before  bool
 }
 
 func (m *Model) cmdFork(args string) tea.Cmd {
@@ -479,19 +541,24 @@ func (m *Model) cmdFork(args string) tea.Cmd {
 	entry := fields[0]
 	note := strings.TrimSpace(strings.TrimPrefix(args, entry))
 	if m.cfg.BranchSummary.Enabled && !m.cfg.BranchSummary.SkipPrompt {
-		items := []pickerItem{
-			{label: "No", desc: "直接切换分支", value: false},
-			{label: "Yes", desc: "先把离开的分支压缩成摘要", value: true},
-		}
-		m.picker = newPicker("总结离开的分支?", items, func(m *Model, item pickerItem) tea.Cmd {
-			if !item.value.(bool) {
-				return m.performFork(entry)
-			}
-			return m.startForkSummary(entry, note)
-		})
-		return nil
+		return m.confirmForkWithSummary(entry, note)
 	}
 	return m.performFork(entry)
+}
+
+// confirmForkWithSummary 在回退前询问是否总结离开的分支，默认不调用 LLM。
+func (m *Model) confirmForkWithSummary(entry, note string) tea.Cmd {
+	items := []pickerItem{
+		{label: "No", desc: "直接切换分支", value: false},
+		{label: "Yes", desc: "先把离开的分支压缩成摘要", value: true},
+	}
+	m.picker = newPicker("总结离开的分支?", items, func(m *Model, item pickerItem) tea.Cmd {
+		if !item.value.(bool) {
+			return m.performFork(entry)
+		}
+		return m.startForkSummary(entry, note)
+	})
+	return nil
 }
 
 func (m *Model) performFork(entry string) tea.Cmd {

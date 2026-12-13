@@ -389,3 +389,79 @@ func TestMemoryFork(t *testing.T) {
 		t.Fatalf("context = %+v messages=%d", ctx, m.MessageCount())
 	}
 }
+
+func TestLabelPersistAndClear(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	m, err := NewManager(home, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AppendMessage(textMessage(ai.RoleUser, "hello")); err != nil {
+		t.Fatal(err)
+	}
+	target := m.LeafID()
+	if err := m.AppendLabel(target, "mark"); err != nil {
+		t.Fatal(err)
+	}
+	labels := CollectLabels(m.Entries())
+	if labels[target].Text != "mark" {
+		t.Fatalf("label = %q, want mark", labels[target].Text)
+	}
+	if got := len(m.Context()); got != 1 {
+		t.Fatalf("label entry leaked into context: %d messages", got)
+	}
+
+	path := m.Path()
+	if err := m.AppendLabel(target, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := CollectLabels(m.Entries())[target]; ok {
+		t.Fatal("empty label should clear the mark")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(path, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, ok := CollectLabels(reopened.Entries())[target]; ok {
+		t.Fatal("cleared label should stay cleared after reopen")
+	}
+	if got := len(reopened.Context()); got != 1 {
+		t.Fatalf("context after reopen = %d messages, want 1", got)
+	}
+}
+
+func TestBranchEntriesAfter(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	m, err := NewManager(home, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []ai.Message{
+		textMessage(ai.RoleUser, "u1"),
+		textMessage(ai.RoleAssistant, "a1"),
+		textMessage(ai.RoleUser, "u2"),
+		textMessage(ai.RoleAssistant, "a2"),
+	} {
+		if err := m.AppendMessage(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := m.Entries()
+	tail := BranchEntriesAfter(entries, m.LeafID(), entries[1].ID)
+	if len(tail) != 2 || tail[0].ID != entries[2].ID || tail[1].ID != entries[3].ID {
+		t.Fatalf("tail = %+v", tail)
+	}
+	if got := BranchEntriesAfter(entries, m.LeafID(), ""); len(got) != 4 {
+		t.Fatalf("root fork tail = %d entries, want 4", len(got))
+	}
+	if got := BranchEntriesAfter(entries, m.LeafID(), "missing"); len(got) != 4 {
+		t.Fatalf("missing fork point should fall back to the full branch, got %d", len(got))
+	}
+}

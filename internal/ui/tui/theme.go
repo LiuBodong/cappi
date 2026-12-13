@@ -10,6 +10,7 @@ type Theme struct {
 	Muted  lipgloss.Style
 	Dim    lipgloss.Style
 	Accent lipgloss.Style
+	Blue   lipgloss.Style
 	Green  lipgloss.Style
 	Red    lipgloss.Style
 	Yellow lipgloss.Style
@@ -34,6 +35,7 @@ func themeFor(dark bool) Theme {
 			Muted:  lipgloss.NewStyle().Foreground(lipgloss.Color("#9ea3b2")),
 			Dim:    lipgloss.NewStyle().Foreground(lipgloss.Color("#6f7482")),
 			Accent: lipgloss.NewStyle().Foreground(lipgloss.Color("#c69ae8")),
+			Blue:   lipgloss.NewStyle().Foreground(lipgloss.Color("#7db8e8")),
 			Green:  lipgloss.NewStyle().Foreground(lipgloss.Color("#7ed0a8")),
 			Red:    lipgloss.NewStyle().Foreground(lipgloss.Color("#e88c7d")),
 			Yellow: lipgloss.NewStyle().Foreground(lipgloss.Color("#d6df7e")),
@@ -56,6 +58,7 @@ func themeFor(dark bool) Theme {
 		Muted:  lipgloss.NewStyle().Foreground(lipgloss.Color("#5c6170")),
 		Dim:    lipgloss.NewStyle().Foreground(lipgloss.Color("#8a8f9c")),
 		Accent: lipgloss.NewStyle().Foreground(lipgloss.Color("#8a4dab")),
+		Blue:   lipgloss.NewStyle().Foreground(lipgloss.Color("#2b5fa8")),
 		Green:  lipgloss.NewStyle().Foreground(lipgloss.Color("#1f7a54")),
 		Red:    lipgloss.NewStyle().Foreground(lipgloss.Color("#b3402f")),
 		Yellow: lipgloss.NewStyle().Foreground(lipgloss.Color("#8a7a12")),

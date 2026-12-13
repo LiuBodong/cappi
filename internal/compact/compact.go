@@ -250,6 +250,12 @@ func sortedKeys(set map[string]bool) []string {
 	return keys
 }
 
+// EstimateContext 估算一组消息的 token 数；传入上一次请求的真实用量时，
+// 用它校准前 usageMessages 条消息，剩下的再按内容估算。
+func EstimateContext(msgs []ai.Message, usageInput, usageMessages int) int {
+	return estimateContext(msgs, usageInput, usageMessages)
+}
+
 func estimateContext(msgs []ai.Message, usageInput, usageMessages int) int {
 	if usageInput > 0 && usageMessages > 0 && usageMessages <= len(msgs) {
 		return usageInput + estimateMessages(msgs[usageMessages:])

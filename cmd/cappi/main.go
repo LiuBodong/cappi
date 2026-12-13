@@ -214,9 +214,10 @@ func run() error {
 					return tui.ModelInfo{}, err
 				}
 				return tui.ModelInfo{
-					Label:    resolved.ModelID,
-					Provider: resolved.Provider,
-					Cost:     resolved.Cost,
+					Label:         resolved.ModelID,
+					Provider:      resolved.Provider,
+					Cost:          resolved.Cost,
+					ContextWindow: resolved.ContextWindow,
 				}, nil
 			}
 			switchModelPlain := func(selector string) (string, error) {

@@ -97,7 +97,8 @@ go build -o cappi ./cmd/cappi
 按键（可在 `~/.cappi/keybindings.json` 覆盖）：
 
 - `Enter` 发送，`Ctrl+J` / `Shift+Enter` 换行
-- `Esc` 关闭面板；运行中中断（保留 steering，丢弃 follow-up）
+- `Esc` 关闭面板；运行中中断（保留 steering，丢弃 follow-up），并在对话里留一条「用户取消」提示
+- 空闲且输入框为空时，500ms 内连按两次 `Esc`：打开对话树；选中助手等节点即回退到该分支，选中用户消息则把它放回输入框供编辑重发
 - `Ctrl+C` 运行中中断；输入框有内容时清空；空输入时退出
 - `Tab` 补全命令，`↑↓` 选择面板项
 - `Shift+Tab` 循环思考等级，`Ctrl+T` 显示/隐藏思考块

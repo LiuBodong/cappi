@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -460,5 +461,195 @@ func TestAgentSetModel(t *testing.T) {
 	}
 	if entries[0].Provider != "p" || entries[0].Model != "m2" {
 		t.Fatalf("model change = %+v", entries[0])
+	}
+}
+
+func TestForkBeforeSummaryUsesAbandonedTail(t *testing.T) {
+	sess := session.NewMemory()
+	messages := []ai.Message{
+		ai.UserMessage("u1"),
+		assistantText("a1"),
+		ai.UserMessage("u2"),
+		assistantText("a2"),
+	}
+	for _, msg := range messages {
+		if err := sess.AppendMessage(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := sess.Entries()
+	a1 := entries[1].ID
+	u2 := entries[2].ID
+
+	provider := &scriptedProvider{replies: []ai.Message{assistantText("branch summary")}}
+	ag := New(provider, nil, "", 0, 10)
+	ag.AttachSession(sess)
+
+	summary, err := ag.ForkBeforeSummary(context.Background(), u2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary != "branch summary" {
+		t.Fatalf("summary = %q", summary)
+	}
+	all := sess.Entries()
+	last := all[len(all)-1]
+	if last.Type != session.EntryBranchSummary || last.Summary != "branch summary" {
+		t.Fatalf("last entry = %+v", last)
+	}
+	if last.ParentID == nil || *last.ParentID != a1 {
+		t.Fatalf("summary parent = %v, want %q", last.ParentID, a1)
+	}
+	if sess.LeafID() != last.ID {
+		t.Fatalf("leaf = %q, want the summary entry %q", sess.LeafID(), last.ID)
+	}
+	payload := provider.requests[0].Messages[0].Text()
+	if !strings.Contains(payload, "u2") || strings.Contains(payload, "u1") {
+		t.Fatalf("summary should only cover the abandoned tail:\n%s", payload)
+	}
+	if ctx := sess.Context(); len(ctx) != 3 {
+		t.Fatalf("context = %d messages, want u1 + a1 + summary", len(ctx))
+	}
+}
+
+type usageThenBlockProvider struct {
+	calls int
+}
+
+func (p *usageThenBlockProvider) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta)) (ai.Message, error) {
+	p.calls++
+	if p.calls == 1 {
+		return ai.Message{
+			Role:       ai.RoleAssistant,
+			Content:    []ai.Block{{Type: ai.BlockText, Text: "ok"}},
+			Usage:      ai.Usage{Input: 1234, Total: 1234},
+			StopReason: ai.StopStop,
+		}, nil
+	}
+	<-ctx.Done()
+	return ai.Message{}, ctx.Err()
+}
+
+func TestCancelPreservesLastInput(t *testing.T) {
+	ag := New(&usageThenBlockProvider{}, tools.NewRegistry(), "sys", 100, 5)
+	ag.AttachSession(session.NewMemory())
+	if _, err := ag.Run(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ag.LastInputTokens(); got != 1234 {
+		t.Fatalf("last input = %d, want 1234", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	if _, err := ag.Run(ctx, "again"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("run err = %v, want context.Canceled", err)
+	}
+	if got := ag.LastInputTokens(); got != 1234 {
+		t.Fatalf("cancel cleared last input: %d", got)
+	}
+}
+
+func TestContextTokensRecomputedAfterForkAndModelSwitch(t *testing.T) {
+	sess := session.NewMemory()
+	for _, msg := range []ai.Message{
+		ai.UserMessage("u1"),
+		assistantText("a1"),
+		ai.UserMessage("u2"),
+		assistantText("a2"),
+	} {
+		if err := sess.AppendMessage(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ag := New(nil, tools.NewRegistry(), "sys", 100, 5)
+	ag.AttachSession(sess)
+	before := ag.ContextTokens()
+	if before == 0 {
+		t.Fatal("attached session should have a context estimate")
+	}
+
+	entries := sess.Entries()
+	if err := ag.Fork(entries[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	after := ag.ContextTokens()
+	if after == 0 {
+		t.Fatal("fork should recompute, not clear")
+	}
+	if after >= before {
+		t.Fatalf("fork to the first entry should shrink the estimate: %d -> %d", before, after)
+	}
+
+	if err := ag.SetModel(nil, ModelConfig{Provider: "p", ID: "m", ContextWindow: 1000}, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if ag.ContextTokens() == 0 {
+		t.Fatal("model switch should keep an estimate")
+	}
+
+	ag.ResetLeaf()
+	if got := ag.ContextTokens(); got != 0 {
+		t.Fatalf("reset should clear the estimate, got %d", got)
+	}
+}
+
+// captureProvider 记录每次请求，可让某一次调用阻塞到 ctx 取消。
+type captureProvider struct {
+	block    bool
+	requests []ai.Request
+}
+
+func (p *captureProvider) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta)) (ai.Message, error) {
+	p.requests = append(p.requests, req)
+	if p.block {
+		<-ctx.Done()
+		return ai.Message{}, ctx.Err()
+	}
+	return assistantText("ok"), nil
+}
+
+func TestCancelRecordsInterruptMessage(t *testing.T) {
+	sess := session.NewMemory()
+	p := &captureProvider{block: true}
+	ag := New(p, tools.NewRegistry(), "sys", 100, 5)
+	ag.AttachSession(sess)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	if _, err := ag.Run(ctx, "hi"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("run err = %v, want context.Canceled", err)
+	}
+
+	msgs := ag.Messages()
+	last := msgs[len(msgs)-1]
+	if last.Role != ai.RoleUser || last.Text() != interruptNotice {
+		t.Fatalf("last history message = %q (%s), want the interrupt notice", last.Text(), last.Role)
+	}
+	entries := sess.Entries()
+	lastEntry := entries[len(entries)-1]
+	if lastEntry.Type != session.EntryMessage || lastEntry.Message == nil || lastEntry.Message.Text() != interruptNotice {
+		t.Fatalf("session tail = %+v, want the interrupt message", lastEntry)
+	}
+
+	p.block = false
+	if _, err := ag.Run(context.Background(), "continue"); err != nil {
+		t.Fatal(err)
+	}
+	req := p.requests[len(p.requests)-1]
+	found := false
+	for _, msg := range req.Messages {
+		if msg.Text() == interruptNotice {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("next request is missing the interrupt notice")
 	}
 }

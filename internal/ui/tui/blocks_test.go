@@ -3,13 +3,19 @@ package tui
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"charm.land/bubbletea/v2"
+	glamouransi "charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
 
+	"cappi/internal/agent"
 	"cappi/internal/ai"
+	"cappi/internal/session"
+	"cappi/internal/tools"
 )
 
 func TestRenderUserBlockFillsWidth(t *testing.T) {
@@ -88,6 +94,129 @@ func TestRenderMarkdownFallback(t *testing.T) {
 	out := stripANSI(renderMarkdown("# Title\n\nbody text", 40, true, false).text)
 	if !strings.Contains(out, "Title") || !strings.Contains(out, "body") || !strings.Contains(out, "text") {
 		t.Fatalf("unexpected markdown output:\n%s", out)
+	}
+}
+
+func TestMarkdownHeadingsDropMarkers(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		out := renderMarkdown("# H1\n\n## H2\n\n### H3\n\n#### H4\n", 60, dark, false).text
+		plain := stripANSI(out)
+		if strings.Contains(plain, "#") {
+			t.Fatalf("dark=%v heading markers left in output:\n%q", dark, plain)
+		}
+		for _, want := range []string{"H1", "H2", "H3", "H4"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("dark=%v missing %q in %q", dark, want, plain)
+			}
+		}
+		if !strings.Contains(out, "\x1b[") {
+			t.Fatalf("dark=%v headings lost their styling", dark)
+		}
+	}
+}
+
+func TestMarkdownHeadingLevelsDiffer(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		cfg := markdownStyles(dark)
+		levels := []glamouransi.StyleBlock{cfg.H2, cfg.H3, cfg.H4, cfg.H5, cfg.H6}
+		seen := map[string]bool{}
+		for i, h := range levels {
+			if h.Color == nil || h.Bold == nil || h.Prefix != "" {
+				t.Fatalf("dark=%v H%d style is incomplete: %+v", dark, i+2, h)
+			}
+			key := *h.Color + "/" + strconv.FormatBool(*h.Bold)
+			if seen[key] {
+				t.Fatalf("dark=%v H%d repeats the style of an earlier level", dark, i+2)
+			}
+			seen[key] = true
+		}
+		if !*cfg.H2.Bold || *cfg.H6.Bold {
+			t.Fatalf("dark=%v heading emphasis does not taper off", dark)
+		}
+
+		out := renderMarkdown("# H1\n\n## H2\n\n### H3\n\n#### H4\n\n##### H5\n\n###### H6\n", 60, dark, false).text
+		distinct := map[string]bool{}
+		for _, seq := range ansiPattern.FindAllString(out, -1) {
+			if strings.HasPrefix(seq, "\x1b[38;2;") {
+				distinct[seq] = true
+			}
+		}
+		if len(distinct) < len(levels) {
+			t.Fatalf("dark=%v only %d distinct heading colors in rendered output", dark, len(distinct))
+		}
+	}
+}
+
+func TestAssistantBlockRefreshesWhileStreaming(t *testing.T) {
+	m := testModel(t, Config{})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	b := &block{kind: blockAssistant, text: "# 标题\n"}
+	first := stripANSI(m.renderBlock(b))
+	if !strings.Contains(first, "标题") {
+		t.Fatalf("first render = %q", first)
+	}
+
+	b.text += "正文内容"
+	b.renderedAt = time.Now().Add(-2 * streamRenderInterval)
+	second := stripANSI(m.renderBlock(b))
+	if second == first || !strings.Contains(second, "正文内容") {
+		t.Fatalf("streaming block stayed on the first render:\n%s", second)
+	}
+}
+
+func TestThinkingStreamHasNoBlankLines(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp", Model: "m"})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	for _, text := range []string{"first line", strings.Repeat("\n", 30), "second line"} {
+		m.handleAgentEvent(agent.MessageUpdate{Delta: ai.Delta{Kind: ai.DeltaThinking, Text: text}})
+	}
+	m.finishCurrent()
+
+	thinking := m.blocks[len(m.blocks)-1]
+	for _, line := range strings.Split(stripANSI(m.renderBlock(thinking)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			t.Fatalf("blank line in thinking block: %q", stripANSI(m.renderBlock(thinking)))
+		}
+	}
+	maxBlank, blank := 0, 0
+	for _, line := range m.contentLines() {
+		if strings.TrimSpace(stripANSI(line)) == "" {
+			blank++
+			maxBlank = max(maxBlank, blank)
+		} else {
+			blank = 0
+		}
+	}
+	if maxBlank > 1 {
+		t.Fatalf("transcript has %d consecutive blank lines", maxBlank)
+	}
+}
+
+func TestInterruptNoticeDisplay(t *testing.T) {
+	msg := ai.Message{
+		Role:    ai.RoleUser,
+		Content: []ai.Block{{Type: ai.BlockText, Text: interruptTag + "用户取消了本次回答，请等待用户的下一条指示。</user_interrupt>"}},
+	}
+	mem := session.NewMemory()
+	if err := mem.AppendMessage(msg); err != nil {
+		t.Fatal(err)
+	}
+	ag := agent.New(&fakeProvider{}, tools.NewRegistry(), "", 1024, 10)
+	ag.AttachSession(mem)
+	m := testModel(t, Config{Agent: ag, Cwd: "/tmp"})
+
+	if strings.Contains(m.historyBuf, interruptTag) {
+		t.Fatalf("raw interrupt tag leaked into transcript:\n%s", m.historyBuf)
+	}
+	if !strings.Contains(m.historyBuf, interruptText) {
+		t.Fatalf("transcript is missing the cancel notice:\n%s", m.historyBuf)
+	}
+	if got := treeMessageText(msg); got != "["+interruptText+"]" {
+		t.Fatalf("tree row = %q", got)
+	}
+	entry := session.Entry{Type: session.EntryMessage, Message: &msg}
+	if got := treeCopyText(entry); got != interruptText {
+		t.Fatalf("tree copy = %q", got)
 	}
 }
 

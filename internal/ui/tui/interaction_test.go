@@ -107,7 +107,7 @@ func TestInlineFooterFitsWidth(t *testing.T) {
 	m := testModel(t, Config{Cwd: "/tmp", Model: "m"})
 	m.ui.InlineFooter = true
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	lines := m.editorPanel()
+	lines, _ := m.editorPanel()
 	for i, line := range lines {
 		if width := lipgloss.Width(line); width != 80 {
 			t.Fatalf("line %d width = %d: %s", i, width, stripANSI(line))
@@ -129,5 +129,64 @@ func TestUserMessageAttachesImage(t *testing.T) {
 	message := m.userMessage("look at @" + path)
 	if len(message.Images()) != 1 {
 		t.Fatalf("images = %d", len(message.Images()))
+	}
+}
+
+func TestEditorCursorShapeFollowsSetting(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp", Model: "m"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	cases := []struct {
+		style string
+		shape tea.CursorShape
+	}{
+		{"block", tea.CursorBlock},
+		{"bar", tea.CursorBar},
+		{"underline", tea.CursorUnderline},
+	}
+	for _, tc := range cases {
+		m.ui.CursorStyle = tc.style
+		view := m.View()
+		if view.Cursor == nil {
+			t.Fatalf("style %q: cursor missing", tc.style)
+		}
+		if view.Cursor.Shape != tc.shape {
+			t.Fatalf("style %q: shape = %v, want %v", tc.style, view.Cursor.Shape, tc.shape)
+		}
+	}
+}
+
+func TestEditorCursorPositionMatchesRenderedLine(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp", Model: "m"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.editor.SetValue("abc")
+	view := m.View()
+	if view.Cursor == nil {
+		t.Fatal("cursor missing")
+	}
+	lines := strings.Split(view.Content, "\n")
+	if view.Cursor.Position.Y < 0 || view.Cursor.Position.Y >= len(lines) {
+		t.Fatalf("cursor row %d outside view (%d lines)", view.Cursor.Position.Y, len(lines))
+	}
+	line := stripANSI(lines[view.Cursor.Position.Y])
+	if !strings.Contains(line, "› abc") {
+		t.Fatalf("cursor is on the wrong row: %q", line)
+	}
+	// 面板左边框 2 列 + prompt 2 列 + "abc" 3 列。
+	if view.Cursor.Position.X != 7 {
+		t.Fatalf("cursor col = %d, want 7 (%q)", view.Cursor.Position.X, line)
+	}
+}
+
+func TestEditorCursorHiddenForOverlays(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp", Model: "m"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.picker = newPicker("pick", []pickerItem{{label: "x"}}, nil)
+	if m.View().Cursor != nil {
+		t.Fatal("picker should hide the editor cursor")
+	}
+	m.picker = nil
+	m.search.active = true
+	if m.View().Cursor != nil {
+		t.Fatal("search should hide the editor cursor")
 	}
 }

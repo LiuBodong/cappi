@@ -94,6 +94,20 @@ func (m *Memory) AppendSessionInfo(name string) error {
 	return nil
 }
 
+func (m *Memory) AppendLabel(targetID, label string) error {
+	entry := Entry{
+		Type:      EntryLabel,
+		ID:        newEntryID(),
+		ParentID:  m.parentID(),
+		Timestamp: now(),
+		TargetID:  targetID,
+		Label:     label,
+	}
+	m.entries = append(m.entries, entry)
+	m.leafID = entry.ID
+	return nil
+}
+
 func (m *Memory) Entries() []Entry {
 	return append([]Entry(nil), m.entries...)
 }
@@ -115,6 +129,12 @@ func (m *Memory) Fork(entryID string) error {
 		}
 	}
 	return os.ErrNotExist
+}
+
+// ResetLeaf 把 leaf 移到所有条目之前，下一条消息将成为新的根。
+func (m *Memory) ResetLeaf() {
+	m.leafID = ""
+	m.context = buildContextPath(m.entries, m.leafID)
 }
 
 func (m *Memory) Context() []ai.Message {

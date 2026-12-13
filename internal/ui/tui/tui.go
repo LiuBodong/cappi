@@ -25,6 +25,9 @@ import (
 	"cappi/internal/tools"
 )
 
+// doubleEscapeWindow 是“空输入时双击 Esc 打开对话树”的判定窗口。
+const doubleEscapeWindow = 500 * time.Millisecond
+
 type ModelChoice struct {
 	Selector string
 	ID       string
@@ -33,9 +36,10 @@ type ModelChoice struct {
 
 // ModelInfo 是切换模型后需要同步到 TUI 的元数据。
 type ModelInfo struct {
-	Label    string
-	Provider string
-	Cost     config.ModelCost
+	Label         string
+	Provider      string
+	Cost          config.ModelCost
+	ContextWindow int
 }
 
 type ReloadResult struct {
@@ -88,6 +92,7 @@ type Model struct {
 
 	paletteIndex int
 	picker       *picker
+	tree         *treePanel
 	settings     *settingsPanel
 	prompt       *promptState
 	search       searchState
@@ -96,10 +101,12 @@ type Model struct {
 	hideThinking bool
 	queue        agent.QueueState
 
-	running bool
-	cancel  context.CancelFunc
-	events  chan tea.Msg
-	status  string
+	running      bool
+	cancel       context.CancelFunc
+	events       chan tea.Msg
+	runSeq       int
+	lastStreamAt time.Time
+	status       string
 
 	lastAssistant  string
 	pendingInitial string
@@ -110,6 +117,7 @@ type Model struct {
 	sessionNamedOnly bool
 	pendingImages    []ai.Image
 	toasts           []toast
+	lastEscape       time.Time
 
 	project     projectState
 	lastGitSync time.Time
@@ -133,9 +141,20 @@ type deltaSample struct {
 	tokens float64
 }
 
-type agentEventMsg struct{ event agent.Event }
+type agentEventMsg struct {
+	event agent.Event
+	run   int
+}
 
-type turnDoneMsg struct{ err error }
+// agentEventsMsg 把一次订阅期间积压的事件打包，避免每个 delta 都占一次消息循环。
+type agentEventsMsg struct {
+	msgs []tea.Msg
+}
+
+type turnDoneMsg struct {
+	err error
+	run int
+}
 
 type projectStateMsg struct{ state projectState }
 
@@ -183,7 +202,9 @@ func newModel(cfg Config) *Model {
 	editor.DynamicHeight = true
 	editor.MinHeight = 1
 	editor.MaxHeight = 8
-	editor.SetVirtualCursor(true)
+	// 用终端真实光标，settings 里的 block/bar/underline 才有意义；
+	// 位置在 View 里按编辑器面板的偏移换算。
+	editor.SetVirtualCursor(false)
 	editor.Focus()
 	editor.KeyMap.InsertNewline.SetKeys("ctrl+j")
 	m.editor = editor
@@ -200,8 +221,21 @@ func newModel(cfg Config) *Model {
 
 func (m *Model) applyEditorTheme() {
 	m.editor.Prompt = m.theme.Accent.Render("› ")
-	m.editor.SetStyles(textarea.DefaultStyles(m.theme.Dark))
+	styles := textarea.DefaultStyles(m.theme.Dark)
+	styles.Cursor.Shape = cursorShape(m.ui.CursorStyle)
+	m.editor.SetStyles(styles)
 	m.editor.SetWidth(m.contentWidth())
+}
+
+func cursorShape(style string) tea.CursorShape {
+	switch style {
+	case "bar":
+		return tea.CursorBar
+	case "underline":
+		return tea.CursorUnderline
+	default:
+		return tea.CursorBlock
+	}
 }
 
 func (m *Model) contentWidth() int {
@@ -285,40 +319,30 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case agentEventMsg:
+		// 上一次运行迟到的收尾事件不能作用到当前运行上。
+		if msg.run != m.runSeq {
+			return m, nil
+		}
 		extra := m.handleAgentEvent(msg.event)
 		if extra != nil {
 			return m, tea.Batch(m.waitEvent(), extra)
 		}
 		return m, m.waitEvent()
 
+	case agentEventsMsg:
+		return m, m.applyRunMsgs(msg.msgs)
+
 	case projectStateMsg:
 		m.project = msg.state
 		return m, nil
 
 	case turnDoneMsg:
-		m.finishCurrent()
-		m.running = false
-		m.cancel = nil
-		m.status = ""
-		m.phase = ""
-		m.runDur = time.Since(m.runStart)
-		m.status = "done"
-		m.queue = m.cfg.Agent.QueueState()
-		var cmd tea.Cmd
-		if msg.err != nil {
-			m.status = ""
-			if errors.Is(msg.err, context.Canceled) {
-				m.addNotice("interrupted")
-			} else {
-				m.addError(msg.err.Error())
-			}
-		} else if m.ui.Telemetry.Enabled {
-			if line := m.telemetryLine(); line != "" {
-				m.addFinal(&block{kind: blockTelemetry, text: line})
-			}
+		// 迟到的 turnDone 不能清掉新一轮的 running/cancel，否则 Esc 会失效。
+		if msg.run != m.runSeq {
+			return m, nil
 		}
-		cmd = m.refreshProject(true)
-		return m, cmd
+		m.applyTurnDone(msg)
+		return m, m.refreshProject(true)
 
 	case forkSummaryDoneMsg:
 		m.status = ""
@@ -331,7 +355,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.historyBuf = ""
 		m.lastAssistant = ""
 		m.reseed()
-		m.addSuccess(fmt.Sprintf("forked at %s (branch summary written)", msg.entry))
+		if msg.before {
+			m.editor.SetValue(msg.editor)
+			m.addSuccess("已回退到该消息之前，可直接编辑并重新发送")
+		} else {
+			m.addSuccess(fmt.Sprintf("forked at %s (branch summary written)", msg.entry))
+		}
 		return m, nil
 
 	case compactDoneMsg:
@@ -365,8 +394,38 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// trackEscape 记录一次 Esc。canDouble 表示当前没有需要取消的内容；
+// 返回 true 表示在窗口内命中第二次 Esc。
+func (m *Model) trackEscape(now time.Time, canDouble bool) bool {
+	if !canDouble {
+		m.lastEscape = time.Time{}
+		return false
+	}
+	if !m.lastEscape.IsZero() && now.Sub(m.lastEscape) < doubleEscapeWindow {
+		m.lastEscape = time.Time{}
+		return true
+	}
+	m.lastEscape = now
+	return false
+}
+
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	if m.tree != nil {
+		return m, m.tree.handleKey(m, msg)
+	}
+	items := m.paletteItems()
+	paletteOpen := len(items) > 0
+
+	doubleEsc := false
+	if key == "esc" {
+		action, bound := m.keymap.Action(key)
+		canDouble := bound && action == ActionCancel &&
+			m.settings == nil && !m.search.active && m.prompt == nil && m.picker == nil && m.tree == nil &&
+			!paletteOpen && !m.running &&
+			strings.TrimSpace(m.editor.Value()) == "" && len(m.pendingImages) == 0
+		doubleEsc = m.trackEscape(time.Now(), canDouble)
+	}
 
 	if m.settings != nil {
 		return m, m.handleSettingsKey(msg)
@@ -383,8 +442,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
-	items := m.paletteItems()
-	paletteOpen := len(items) > 0
+	if doubleEsc {
+		m.paletteIndex = 0
+		return m, m.openTree()
+	}
 
 	if key == "ctrl+c" {
 		if m.running {
@@ -640,15 +701,26 @@ func (m *Model) submitDisplay(text, display, skill string) tea.Cmd {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
+	m.runSeq++
+	run := m.runSeq
 
 	ch := make(chan tea.Msg, 1024)
 	m.events = ch
 	ag := m.cfg.Agent
-	ag.Emit = func(event agent.Event) { ch <- agentEventMsg{event: event} }
+	// 事件通道压满时 emit 不能被卡住，否则模型还在输出、ctx 取消也拦不住它。
+	ag.Emit = func(event agent.Event) {
+		select {
+		case ch <- agentEventMsg{event: event, run: run}:
+		case <-ctx.Done():
+		}
+	}
 	message := m.outgoingMessage(text)
 	go func() {
 		_, err := ag.RunMessage(ctx, message)
-		ch <- turnDoneMsg{err: err}
+		select {
+		case ch <- turnDoneMsg{err: err, run: run}:
+		case <-ctx.Done():
+		}
 		close(ch)
 	}()
 	return tea.Batch(m.waitEvent(), m.spinner.Tick)
@@ -700,6 +772,9 @@ func (m *Model) userMessage(text string) ai.Message {
 	return message
 }
 
+// eventBatchLimit 限制单次消息里携带的事件数，避免一批过大又卡住界面。
+const eventBatchLimit = 256
+
 func (m *Model) waitEvent() tea.Cmd {
 	ch := m.events
 	if ch == nil {
@@ -710,7 +785,76 @@ func (m *Model) waitEvent() tea.Cmd {
 		if !ok {
 			return nil
 		}
-		return msg
+		batch := []tea.Msg{msg}
+		// 模型高速输出思考时，通道里会积压上千条 delta；一次取完，
+		// 按键才有机会立刻插进消息循环。
+		for len(batch) < eventBatchLimit {
+			select {
+			case next, ok := <-ch:
+				if !ok {
+					return agentEventsMsg{msgs: batch}
+				}
+				batch = append(batch, next)
+			default:
+				return agentEventsMsg{msgs: batch}
+			}
+		}
+		return agentEventsMsg{msgs: batch}
+	}
+}
+
+// applyRunMsgs 处理一批运行事件，只在当前回合仍活着时续订事件通道。
+func (m *Model) applyRunMsgs(msgs []tea.Msg) tea.Cmd {
+	var cmds []tea.Cmd
+	consumed := false
+	for _, item := range msgs {
+		switch msg := item.(type) {
+		case agentEventMsg:
+			if msg.run != m.runSeq {
+				continue
+			}
+			consumed = true
+			if extra := m.handleAgentEvent(msg.event); extra != nil {
+				cmds = append(cmds, extra)
+			}
+		case turnDoneMsg:
+			if msg.run != m.runSeq {
+				continue
+			}
+			m.applyTurnDone(msg)
+			cmds = append(cmds, m.refreshProject(true))
+		}
+	}
+	// 一批只对应一次订阅；残留的旧批次不续订，避免和新一轮的订阅抢事件。
+	if consumed && m.running && m.events != nil {
+		cmds = append(cmds, m.waitEvent())
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *Model) applyTurnDone(msg turnDoneMsg) {
+	m.finishCurrent()
+	m.running = false
+	m.cancel = nil
+	m.status = ""
+	m.phase = ""
+	m.runDur = time.Since(m.runStart)
+	m.status = "done"
+	m.queue = m.cfg.Agent.QueueState()
+	if msg.err != nil {
+		m.status = ""
+		if errors.Is(msg.err, context.Canceled) {
+			m.addInterrupt()
+		} else {
+			m.addError(msg.err.Error())
+		}
+	} else if m.ui.Telemetry.Enabled {
+		if line := m.telemetryLine(); line != "" {
+			m.addFinal(&block{kind: blockTelemetry, text: line})
+		}
 	}
 }
 
@@ -718,6 +862,23 @@ func (m *Model) interrupt() {
 	if m.cancel != nil {
 		m.cancel()
 	}
+	if !m.running {
+		return
+	}
+	// 事件通道里可能还压着上千条 thinking delta，等 turnDone 排到队尾才收尾
+	// 会让 Esc 看起来没生效。这里立刻结束本回合，并让所有在途事件过期。
+	m.runSeq++
+	m.events = nil
+	m.finishCurrent()
+	m.running = false
+	m.cancel = nil
+	m.status = ""
+	m.phase = ""
+	m.runDur = time.Since(m.runStart)
+	// D1：中断丢弃 follow-up；agent 的队列更新事件已随旧代次过期，这里直接同步显示。
+	m.queue = m.cfg.Agent.QueueState()
+	m.queue.FollowUp = 0
+	m.addInterrupt()
 }
 
 func (m *Model) handleAgentEvent(event agent.Event) tea.Cmd {
@@ -918,7 +1079,7 @@ func (m *Model) appendAssistant(text string) {
 		m.blocks = append(m.blocks, m.current)
 	}
 	m.current.text += text
-	m.refreshViewport()
+	m.refreshStreamViewport()
 }
 
 func (m *Model) appendThinking(text string) {
@@ -931,6 +1092,17 @@ func (m *Model) appendThinking(text string) {
 		m.blocks = append(m.blocks, m.current)
 	}
 	m.current.text += text
+	m.refreshStreamViewport()
+}
+
+// refreshStreamViewport 限制流式期间的整屏重排频率。100 轮之后转写区很大，
+// 每个 token 都 SetContent 一次会让 UI 明显发卡，Esc 也只能排队等渲染。
+func (m *Model) refreshStreamViewport() {
+	const interval = 50 * time.Millisecond
+	if time.Since(m.lastStreamAt) < interval {
+		return
+	}
+	m.lastStreamAt = time.Now()
 	m.refreshViewport()
 }
 
@@ -947,6 +1119,7 @@ func (m *Model) finishCurrent() {
 		b.rendered = rendered.text
 		b.copies = rendered.copies
 		b.renderedWidth = width
+		b.renderedBytes = len(b.text)
 		b.renderedAt = time.Now()
 	}
 	m.rebuildHistory()
@@ -996,6 +1169,7 @@ func (m *Model) addFinal(b *block) {
 		b.rendered = rendered.text
 		b.copies = rendered.copies
 		b.renderedWidth = width
+		b.renderedBytes = len(b.text)
 		b.renderedAt = time.Now()
 	}
 	m.blocks = append(m.blocks, b)
@@ -1008,6 +1182,12 @@ func (m *Model) addInfo(text string) {
 
 func (m *Model) addNotice(text string) {
 	m.addToast(text, toastInfo)
+}
+
+// addInterrupt 在转写区留下一条可见的取消记录，同时给一条即时浮层提示。
+func (m *Model) addInterrupt() {
+	m.addFinal(&block{kind: blockNotice, text: interruptText})
+	m.addNotice(interruptText)
 }
 
 func (m *Model) addError(text string) {
@@ -1030,6 +1210,10 @@ func (m *Model) reseed() {
 			}
 			if strings.HasPrefix(strings.TrimSpace(text), "<conversation_summary>") {
 				m.addNotice("history: compacted summary")
+				continue
+			}
+			if strings.HasPrefix(strings.TrimSpace(text), interruptTag) {
+				m.addFinal(&block{kind: blockNotice, text: interruptText})
 				continue
 			}
 			m.addFinal(&block{kind: blockUser, text: text})
@@ -1210,6 +1394,7 @@ func (m *Model) rerenderAssistant() {
 			b.rendered = rendered.text
 			b.copies = rendered.copies
 			b.renderedWidth = width
+			b.renderedBytes = len(b.text)
 			b.renderedAt = time.Now()
 		}
 	}
@@ -1222,6 +1407,22 @@ func (m *Model) View() tea.View {
 	view.MouseMode = tea.MouseModeCellMotion
 
 	var body strings.Builder
+	if m.tree != nil {
+		// 树面板占满整屏，和 pi 的 Session Tree 一样不保留应用头。
+		height := m.height
+		if height < 8 {
+			height = 8
+		}
+		lines := m.treeView(height)
+		for i := 0; i < height; i++ {
+			if i < len(lines) {
+				body.WriteString(lines[i])
+			}
+			body.WriteString("\n")
+		}
+		view.SetContent(m.overlayToasts(body.String()))
+		return view
+	}
 	if m.settings != nil {
 		if m.ui.Header {
 			body.WriteString(m.headerView())
@@ -1250,9 +1451,14 @@ func (m *Model) View() tea.View {
 	}
 	body.WriteString(m.viewport.View())
 	body.WriteString("\n")
-	for _, line := range m.editorPanel() {
+	prefix := body.String()
+	panelLines, editorLine := m.editorPanel()
+	for _, line := range panelLines {
 		body.WriteString(line)
 		body.WriteString("\n")
+	}
+	if cursor := m.editorCursor(strings.Count(prefix, "\n"), editorLine); cursor != nil {
+		view.Cursor = cursor
 	}
 	if !m.ui.InlineFooter {
 		row1, row2 := m.footerView()
@@ -1279,7 +1485,25 @@ func (m *Model) pendingImageView() string {
 	return m.theme.Accent.Render(label) + m.theme.Dim.Render("  ctrl+v 继续粘贴 · esc 清除")
 }
 
-func (m *Model) editorPanel() []string {
+// editorCursor 把 textarea 的内部光标坐标换算到整屏，并套上 settings 里的形状。
+// 选择器、提示输入和搜索占用键盘时不显示，避免光标停在不可输入的输入框里。
+func (m *Model) editorCursor(prefixLines, editorLine int) *tea.Cursor {
+	if m.picker != nil || m.prompt != nil || m.search.active {
+		return nil
+	}
+	cursor := m.editor.Cursor()
+	if cursor == nil {
+		return nil
+	}
+	// 面板内容行以 "│ " 开头。
+	cursor.Position.X += 2
+	cursor.Position.Y += prefixLines + editorLine
+	cursor.Shape = cursorShape(m.ui.CursorStyle)
+	return cursor
+}
+
+// editorPanel 返回面板行，以及编辑器首行在面板行里的下标（含顶边框）。
+func (m *Model) editorPanel() ([]string, int) {
 	width := m.width
 	if width <= 0 {
 		width = 80
@@ -1299,6 +1523,7 @@ func (m *Model) editorPanel() []string {
 	} else if view := m.paletteView(); view != "" {
 		content = append(content, strings.Split(view, "\n")...)
 	}
+	editorLine := len(content)
 	content = append(content, strings.Split(m.editor.View(), "\n")...)
 	title := ""
 	hint := "enter 发送 · ctrl+j 换行 · / 命令 · esc 中断"
@@ -1312,9 +1537,9 @@ func (m *Model) editorPanel() []string {
 		hint = ""
 	}
 	if m.ui.InlineFooter {
-		return inlinePanel(m.footerRow1(max(8, width-2)), m.footerRow2(max(8, width-2)), content, width, m.theme.Border)
+		return inlinePanel(m.footerRow1(max(8, width-2)), m.footerRow2(max(8, width-2)), content, width, m.theme.Border), editorLine + 1
 	}
-	return panel(title, hint, content, width, m.theme.Border)
+	return panel(title, hint, content, width, m.theme.Border), editorLine + 1
 }
 
 func (m *Model) footerView() (string, string) {
@@ -1582,7 +1807,7 @@ func shortHash(hash string) string {
 }
 
 func (m *Model) contextSegment(short bool) string {
-	used := m.cfg.Agent.LastInputTokens()
+	used := m.cfg.Agent.ContextTokens()
 	window := m.cfg.ContextWindow
 	if window <= 0 {
 		if used <= 0 {
@@ -1594,28 +1819,86 @@ func (m *Model) contextSegment(short bool) string {
 	if pct > 1 {
 		pct = 1
 	}
-	style := m.theme.Accent
-	switch {
-	case pct >= 0.9:
-		style = m.theme.Red
-	case pct >= 0.7:
-		style = m.theme.Yellow
-	}
+	style := contextBarStyle(m.theme, pct)
+	percent := contextPercentText(used, pct)
 	if short {
-		return m.theme.Dim.Render(fmt.Sprintf("%.0f%%", pct*100))
+		return style.Render(percent)
 	}
 	if !m.ui.FooterSegments.ContextBar {
-		return m.theme.Dim.Render(m.glyphs.Context+" ") + style.Render(fmt.Sprintf("%.0f%%", pct*100)) +
+		return m.theme.Dim.Render(m.glyphs.Context+" ") + style.Render(percent) +
 			m.theme.Dim.Render(fmt.Sprintf(" · %s/%s", formatTokens(used), formatTokens(window)))
 	}
 	const barWidth = 8
-	filled := int(pct*barWidth + 0.5)
-	if filled > barWidth {
-		filled = barWidth
+	filled, empty := contextBar(int(pct*barWidth+0.5), barWidth)
+	// 轨道用同色但更淡的样式，这样整条 bar 的色相都会随占用变化，
+	// 未填满时也能看出当前处在 accent / 黄 / 红哪个区间。
+	track := style.Faint(true)
+	return style.Render(filled) + track.Render(empty) + " " +
+		style.Render(percent) +
+		m.theme.Dim.Render(fmt.Sprintf(" · %s/%s", formatTokens(used), formatTokens(window)))
+}
+
+// contextBar 把进度拆成实心填充和浅色轨道；▰/▱ 在不少字体里只有细轮廓，
+// 换成 █/░ 后填充和剩余部分在视觉上才分得开。
+func contextBar(filled, width int) (string, string) {
+	filled = max(0, min(filled, width))
+	return strings.Repeat("█", filled), strings.Repeat("░", width-filled)
+}
+
+// contextPercentText 避免把很小的占用四舍五入成 0%：
+// 有 token 但不足 1% 时显示 <1%，10% 以下保留一位小数。
+func contextPercentText(used int, pct float64) string {
+	value := pct * 100
+	switch {
+	case used <= 0:
+		return "0%"
+	case value < 0.1:
+		return "<0.1%"
+	case value < 1:
+		return fmt.Sprintf("%.1f%%", value)
+	default:
+		return fmt.Sprintf("%.0f%%", value)
 	}
-	bar := strings.Repeat("▰", filled) + strings.Repeat("▱", barWidth-filled)
-	return style.Render(bar) + " " +
-		m.theme.Dim.Render(fmt.Sprintf("%.0f%% · %s/%s", pct*100, formatTokens(used), formatTokens(window)))
+}
+
+// contextBarStyle 按上下文占用做连续渐变：0% 绿 → 70% 黄 → 90% 红。
+func contextBarStyle(theme Theme, pct float64) lipgloss.Style {
+	switch {
+	case pct <= 0:
+		return theme.Green
+	case pct < 0.7:
+		return mixStyle(theme.Green, theme.Yellow, pct/0.7)
+	case pct < 0.9:
+		return mixStyle(theme.Yellow, theme.Red, (pct-0.7)/0.2)
+	default:
+		return theme.Red
+	}
+}
+
+// mixStyle 在两个纯前景色样式之间按 t 线性插值。
+func mixStyle(from, to lipgloss.Style, t float64) lipgloss.Style {
+	fr, fg, fb := styleRGB(from)
+	tr, tg, tb := styleRGB(to)
+	mix := func(a, b float64) int {
+		v := a + (b-a)*t
+		if v < 0 {
+			v = 0
+		}
+		if v > 255 {
+			v = 255
+		}
+		return int(v + 0.5)
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(fmt.Sprintf("#%02x%02x%02x", mix(fr, tr), mix(fg, tg), mix(fb, tb))))
+}
+
+func styleRGB(style lipgloss.Style) (float64, float64, float64) {
+	c := style.GetForeground()
+	if c == nil {
+		return 255, 255, 255
+	}
+	r, g, b, _ := c.RGBA()
+	return float64(r) / 257, float64(g) / 257, float64(b) / 257
 }
 
 func (m *Model) tokenSegments() (full, short, mini string) {

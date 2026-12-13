@@ -40,6 +40,7 @@ const (
 	EntryBranchSummary EntryType = "branch_summary"
 	EntryModelChange   EntryType = "model_change"
 	EntrySessionInfo   EntryType = "session_info"
+	EntryLabel         EntryType = "label"
 )
 
 type Entry struct {
@@ -55,6 +56,14 @@ type Entry struct {
 	Provider         string         `json:"provider,omitempty"`
 	Model            string         `json:"model,omitempty"`
 	Name             string         `json:"name,omitempty"`
+	TargetID         string         `json:"targetId,omitempty"`
+	Label            string         `json:"label,omitempty"`
+}
+
+// LabelInfo 是条目上当前生效的标签。
+type LabelInfo struct {
+	Text      string
+	Timestamp string
 }
 
 type Manager struct {
@@ -204,6 +213,44 @@ func (m *Manager) AppendSessionInfo(name string) error {
 	return nil
 }
 
+// AppendLabel 给已有条目打标签，空标签表示清除。标签作为普通树节点追加，
+// 不改写历史；旧版本读到未知类型时会忽略，不影响上下文。
+func (m *Manager) AppendLabel(targetID, label string) error {
+	if err := m.ensureFile(); err != nil {
+		return err
+	}
+	entry := Entry{
+		Type:      EntryLabel,
+		ID:        newEntryID(),
+		ParentID:  m.parentID(),
+		Timestamp: now(),
+		TargetID:  targetID,
+		Label:     label,
+	}
+	if err := m.writeEntry(entry); err != nil {
+		return err
+	}
+	m.entries = append(m.entries, entry)
+	m.leafID = entry.ID
+	return nil
+}
+
+// CollectLabels 按顺序折叠标签条目：后写的覆盖先写的，空标签删除之前的标记。
+func CollectLabels(entries []Entry) map[string]LabelInfo {
+	labels := map[string]LabelInfo{}
+	for _, entry := range entries {
+		if entry.Type != EntryLabel || entry.TargetID == "" {
+			continue
+		}
+		if entry.Label == "" {
+			delete(labels, entry.TargetID)
+			continue
+		}
+		labels[entry.TargetID] = LabelInfo{Text: entry.Label, Timestamp: entry.Timestamp}
+	}
+	return labels
+}
+
 func (m *Manager) Context() []ai.Message {
 	return append([]ai.Message(nil), m.context...)
 }
@@ -230,6 +277,12 @@ func (m *Manager) Fork(entryID string) error {
 	m.leafID = entryID
 	m.rebuild()
 	return nil
+}
+
+// ResetLeaf 把 leaf 移到所有条目之前，下一条消息将成为新的根。
+func (m *Manager) ResetLeaf() {
+	m.leafID = ""
+	m.rebuild()
 }
 
 func (m *Manager) Entries() []Entry {
@@ -364,6 +417,37 @@ func pathEntries(entries []Entry, leafID string) []Entry {
 		path[i], path[j] = path[j], path[i]
 	}
 	return path
+}
+
+// BranchEntriesAfter 返回 leaf 到 forkPointID 之间（不含 forkPointID）的条目，
+// 按时间顺序排列。forkPointID 不在 leaf 的路径上时返回整条活跃分支，
+// 保证调用方总能拿到被放弃的内容。
+func BranchEntriesAfter(entries []Entry, leafID, forkPointID string) []Entry {
+	byID := make(map[string]Entry, len(entries))
+	for _, entry := range entries {
+		byID[entry.ID] = entry
+	}
+	var tail []Entry
+	id := leafID
+	for id != "" && id != forkPointID {
+		entry, ok := byID[id]
+		if !ok {
+			break
+		}
+		tail = append(tail, entry)
+		if entry.ParentID == nil {
+			id = ""
+			break
+		}
+		id = *entry.ParentID
+	}
+	if id != forkPointID {
+		return pathEntries(entries, leafID)
+	}
+	for i, j := 0, len(tail)-1; i < j; i, j = i+1, j-1 {
+		tail[i], tail[j] = tail[j], tail[i]
+	}
+	return tail
 }
 
 func buildContextPath(entries []Entry, leafID string) []ai.Message {

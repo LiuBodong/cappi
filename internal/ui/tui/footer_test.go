@@ -106,3 +106,72 @@ func TestEstimateTokens(t *testing.T) {
 		t.Fatalf("latin = %v, want 1", got)
 	}
 }
+
+func TestContextBarUsesSolidBlocks(t *testing.T) {
+	cases := []struct {
+		filled     int
+		wantFilled string
+		wantEmpty  string
+	}{
+		{0, "", "░░░░░░░░"},
+		{4, "████", "░░░░"},
+		{8, "████████", ""},
+		{12, "████████", ""},
+	}
+	for _, tc := range cases {
+		filled, empty := contextBar(tc.filled, 8)
+		if filled != tc.wantFilled || empty != tc.wantEmpty {
+			t.Fatalf("contextBar(%d) = %q + %q, want %q + %q", tc.filled, filled, empty, tc.wantFilled, tc.wantEmpty)
+		}
+	}
+}
+
+func TestContextBarColorThresholds(t *testing.T) {
+	theme := themeFor(true)
+	cases := []struct {
+		pct  float64
+		want lipgloss.Style
+	}{
+		{0, theme.Green},
+		{0.7, theme.Yellow},
+		{0.9, theme.Red},
+		{1, theme.Red},
+	}
+	for _, tc := range cases {
+		if got, want := contextBarStyle(theme, tc.pct).Render("x"), tc.want.Render("x"); got != want {
+			t.Fatalf("pct %.2f style = %q, want %q", tc.pct, got, want)
+		}
+	}
+	// 两个锚点之间是插值色，不再等于任何一端的固定色。
+	for _, tc := range []struct {
+		pct      float64
+		from, to lipgloss.Style
+	}{
+		{0.35, theme.Green, theme.Yellow},
+		{0.8, theme.Yellow, theme.Red},
+	} {
+		got := contextBarStyle(theme, tc.pct).Render("x")
+		if got == tc.from.Render("x") || got == tc.to.Render("x") {
+			t.Fatalf("pct %.2f should be an interpolated color", tc.pct)
+		}
+	}
+}
+
+func TestContextPercentText(t *testing.T) {
+	cases := []struct {
+		used int
+		pct  float64
+		want string
+	}{
+		{0, 0, "0%"},
+		{100, 0.0004, "<0.1%"},
+		{1000, 0.005, "0.5%"},
+		{5000, 0.05, "5%"},
+		{50000, 0.5, "50%"},
+	}
+	for _, tc := range cases {
+		if got := contextPercentText(tc.used, tc.pct); got != tc.want {
+			t.Fatalf("used=%d pct=%.4f -> %q, want %q", tc.used, tc.pct, got, tc.want)
+		}
+	}
+}
