@@ -14,6 +14,7 @@ type toastKind int
 
 const (
 	toastInfo toastKind = iota
+	toastWarn
 	toastSuccess
 	toastError
 )
@@ -36,7 +37,10 @@ func (m *Model) addToast(text string, kind toastKind) {
 		return
 	}
 	ttl := 3 * time.Second
-	if kind == toastError {
+	switch kind {
+	case toastWarn:
+		ttl = 5 * time.Second
+	case toastError:
 		ttl = 6 * time.Second
 	}
 	until := time.Now().Add(ttl)
@@ -53,6 +57,10 @@ func (m *Model) addToast(text string, kind toastKind) {
 		m.toasts = m.toasts[len(m.toasts)-4:]
 	}
 }
+
+func (m *Model) addWarn(text string) { m.addToast(text, toastWarn) }
+
+func (m *Model) addSuccess(text string) { m.addToast(text, toastSuccess) }
 
 func (m *Model) pruneToasts() {
 	if len(m.toasts) == 0 {
@@ -112,9 +120,12 @@ func (m *Model) overlayToasts(content string) string {
 
 func (m *Model) toastBox(item toast, width int) string {
 	style := m.theme.ToolPendingBg.Inherit(m.theme.Text)
-	icon := m.glyphs.Stall
-	iconStyle := m.theme.Yellow
+	icon := m.glyphs.Info
+	iconStyle := m.theme.Accent
 	switch item.kind {
+	case toastWarn:
+		icon = m.glyphs.Stall
+		iconStyle = m.theme.Yellow
 	case toastSuccess:
 		style = m.theme.ToolSuccessBg.Inherit(m.theme.Text)
 		icon = m.glyphs.Done

@@ -28,11 +28,11 @@ type clipboardImageMsg struct {
 
 func (m *Model) pasteImage() tea.Cmd {
 	if m.running {
-		m.addNotice("运行中不能粘贴图片，等本回合结束")
+		m.addWarn("运行中不能粘贴图片，等本回合结束")
 		return nil
 	}
 	if !m.cfg.SupportsImages {
-		m.addNotice("当前模型不接受图片输入")
+		m.addWarn("当前模型不接受图片输入")
 		return nil
 	}
 	return func() tea.Msg {
@@ -43,7 +43,7 @@ func (m *Model) pasteImage() tea.Cmd {
 
 func (m *Model) handleClipboardImage(msg clipboardImageMsg) {
 	if msg.err != nil {
-		m.addNotice("粘贴图片: " + msg.err.Error())
+		m.addWarn("粘贴图片: " + msg.err.Error())
 		return
 	}
 	image, err := tools.LoadImageBytes(msg.data)

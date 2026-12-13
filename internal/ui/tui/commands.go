@@ -75,7 +75,7 @@ func (m *Model) cmdHelp(string) tea.Cmd {
 
 func (m *Model) cmdNew(string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	if err := m.cfg.Agent.Reset(); err != nil {
@@ -99,7 +99,7 @@ func (m *Model) cmdModel(args string) tea.Cmd {
 		return m.switchModel(args)
 	}
 	if len(m.cfg.Models) == 0 {
-		m.addNotice("no models")
+		m.addWarn("no models")
 		return nil
 	}
 	current := m.cfg.Model
@@ -134,14 +134,14 @@ func (m *Model) cmdModel(args string) tea.Cmd {
 			return true, nil
 		}
 		if m.cfg.SetDefaultModel == nil {
-			m.addNotice("默认模型不可用")
+			m.addWarn("默认模型不可用")
 			return true, nil
 		}
 		if err := m.cfg.SetDefaultModel(selector); err != nil {
 			m.addError("保存默认模型失败: " + err.Error())
 			return true, nil
 		}
-		m.addNotice("默认模型 " + selector)
+		m.addSuccess("默认模型 " + selector)
 		return true, nil
 	}
 	m.picker = p
@@ -154,7 +154,7 @@ func (m *Model) switchModel(selector string) tea.Cmd {
 		m.addError(err.Error())
 		return nil
 	}
-	m.addNotice("model " + info.Label)
+	m.addSuccess("model " + info.Label)
 	return nil
 }
 
@@ -178,7 +178,7 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 			m.addError(err.Error())
 			return nil
 		}
-		m.addNotice("thinking " + args)
+		m.addSuccess("thinking " + args)
 		return nil
 	}
 	current := m.cfg.Agent.ThinkingLevel()
@@ -192,7 +192,7 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 			m.addError(err.Error())
 			return nil
 		}
-		m.addNotice("thinking " + level)
+		m.addSuccess("thinking " + level)
 		return nil
 	})
 	p.hint = "ctrl+s 设为默认"
@@ -211,14 +211,14 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 			return true, nil
 		}
 		if m.cfg.SetDefaultThinking == nil {
-			m.addNotice("thinking " + level)
+			m.addSuccess("thinking " + level)
 			return true, nil
 		}
 		if err := m.cfg.SetDefaultThinking(level); err != nil {
 			m.addError("保存默认思考等级失败: " + err.Error())
 			return true, nil
 		}
-		m.addNotice("默认思考等级 " + level)
+		m.addSuccess("默认思考等级 " + level)
 		return true, nil
 	}
 	m.picker = p
@@ -254,7 +254,7 @@ func (m *Model) cmdSessions(string) tea.Cmd {
 		return nil
 	}
 	if len(infos) == 0 {
-		m.addNotice("no sessions")
+		m.addWarn("no sessions")
 		return nil
 	}
 	current := m.cfg.Agent.SessionID()
@@ -275,7 +275,7 @@ func (m *Model) cmdSessions(string) tea.Cmd {
 
 func (m *Model) cmdResume(string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	infos, err := session.List(m.cfg.Home, m.cfg.Cwd)
@@ -306,9 +306,9 @@ func (m *Model) cmdResume(string) tea.Cmd {
 	}
 	if len(infos) == 0 {
 		if m.sessionNamedOnly {
-			m.addNotice("no named sessions")
+			m.addWarn("no named sessions")
 		} else {
-			m.addNotice("no sessions")
+			m.addWarn("no sessions")
 		}
 		return nil
 	}
@@ -343,7 +343,7 @@ func (m *Model) cmdResume(string) tea.Cmd {
 		m.historyBuf = ""
 		m.lastAssistant = ""
 		m.reseed()
-		m.addNotice("resumed " + info.ID)
+		m.addSuccess("resumed " + info.ID)
 		return nil
 	})
 	p.onKey = func(m *Model, key string) (bool, tea.Cmd) {
@@ -374,7 +374,7 @@ func (m *Model) cmdResume(string) tea.Cmd {
 					m.addError("rename: " + err.Error())
 					return nil
 				}
-				m.addNotice("renamed " + info.ID + " → " + name)
+				m.addSuccess("renamed " + info.ID + " → " + name)
 				return m.cmdResume("")
 			})
 			return true, nil
@@ -394,7 +394,7 @@ func (m *Model) confirmDeleteSession(info session.Info) tea.Cmd {
 		label = info.ID
 	}
 	if info.ID == m.cfg.Agent.SessionID() {
-		m.addNotice("cannot delete the current session")
+		m.addWarn("cannot delete the current session")
 		return nil
 	}
 	items := []pickerItem{
@@ -416,7 +416,7 @@ func (m *Model) confirmDeleteSession(info session.Info) tea.Cmd {
 			m.addError("delete: " + err.Error())
 			return nil
 		}
-		m.addNotice("deleted " + label)
+		m.addSuccess("deleted " + label)
 		m.picker = nil
 		return m.cmdResume("")
 	})
@@ -426,7 +426,7 @@ func (m *Model) confirmDeleteSession(info session.Info) tea.Cmd {
 func (m *Model) cmdTree(string) tea.Cmd {
 	entries, leaf := m.cfg.Agent.Tree()
 	if len(entries) == 0 {
-		m.addNotice("empty session")
+		m.addWarn("empty session")
 		return nil
 	}
 	children := map[string][]session.Entry{}
@@ -468,12 +468,12 @@ type forkSummaryDoneMsg struct {
 
 func (m *Model) cmdFork(args string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	fields := strings.Fields(args)
 	if len(fields) == 0 {
-		m.addNotice("usage: /fork <entry-id> [说明]")
+		m.addWarn("usage: /fork <entry-id> [说明]")
 		return nil
 	}
 	entry := fields[0]
@@ -505,7 +505,7 @@ func (m *Model) performFork(entry string) tea.Cmd {
 	m.historyBuf = ""
 	m.lastAssistant = ""
 	m.reseed()
-	m.addNotice(fmt.Sprintf("forked at %s (%d messages)", entry, len(m.cfg.Agent.Messages())))
+	m.addSuccess(fmt.Sprintf("forked at %s (%d messages)", entry, len(m.cfg.Agent.Messages())))
 	return nil
 }
 
@@ -522,7 +522,7 @@ func (m *Model) startForkSummary(entry, note string) tea.Cmd {
 
 func (m *Model) cmdCompact(note string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	m.status = "compacting"
@@ -531,7 +531,7 @@ func (m *Model) cmdCompact(note string) tea.Cmd {
 
 func (m *Model) cmdSkills(string) tea.Cmd {
 	if len(m.cfg.Skills) == 0 {
-		m.addNotice("no skills (~/.agents/skills 或项目 .agents/skills)")
+		m.addWarn("no skills (~/.agents/skills 或项目 .agents/skills)")
 		return nil
 	}
 	var b strings.Builder
@@ -548,16 +548,16 @@ func (m *Model) cmdSkills(string) tea.Cmd {
 
 func (m *Model) cmdReload(string) tea.Cmd {
 	if m.cfg.Reload == nil {
-		m.addNotice("reload unavailable")
+		m.addWarn("reload unavailable")
 		return nil
 	}
 	result := m.cfg.Reload()
 	m.cfg.Skills = result.Skills
 	m.cfg.Agents = result.Agents
 	m.paletteIndex = 0
-	m.addNotice(fmt.Sprintf("reloaded: %d context files, %d skills", len(result.Agents), len(result.Skills)))
+	m.addSuccess(fmt.Sprintf("reloaded: %d context files, %d skills", len(result.Agents), len(result.Skills)))
 	for _, warning := range result.Warnings {
-		m.addNotice(warning)
+		m.addWarn(warning)
 	}
 	return nil
 }
@@ -566,9 +566,9 @@ func (m *Model) cmdName(args string) tea.Cmd {
 	if args == "" {
 		name := m.cfg.Agent.SessionName()
 		if name == "" {
-			m.addNotice("session has no name")
+			m.addWarn("session has no name")
 		} else {
-			m.addNotice("session name: " + name)
+			m.addSuccess("session name: " + name)
 		}
 		return nil
 	}
@@ -576,22 +576,22 @@ func (m *Model) cmdName(args string) tea.Cmd {
 		m.addError(err.Error())
 		return nil
 	}
-	m.addNotice("session name: " + args)
+	m.addSuccess("session name: " + args)
 	return nil
 }
 
 func (m *Model) cmdCopy(string) tea.Cmd {
 	if m.lastAssistant == "" {
-		m.addNotice("nothing to copy")
+		m.addWarn("nothing to copy")
 		return nil
 	}
-	m.addNotice(fmt.Sprintf("copied %d characters", len([]rune(m.lastAssistant))))
+	m.addSuccess(fmt.Sprintf("copied %d characters", len([]rune(m.lastAssistant))))
 	return tea.SetClipboard(m.lastAssistant)
 }
 
 func (m *Model) cmdSettings(string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	m.openSettings()
@@ -610,12 +610,12 @@ func (m *Model) cmdHotkeys(string) tea.Cmd {
 
 func (m *Model) cmdExport(args string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	src := m.cfg.Agent.SessionPath()
 	if src == "" {
-		m.addNotice("no session to export")
+		m.addWarn("no session to export")
 		return nil
 	}
 	header, entries, err := session.ReadEntries(src)
@@ -651,7 +651,7 @@ func (m *Model) cmdExport(args string) tea.Cmd {
 		m.addError("export: " + err.Error())
 		return nil
 	}
-	m.addNotice("exported " + path)
+	m.addSuccess("exported " + path)
 	return nil
 }
 
@@ -664,12 +664,12 @@ func shortExportID(id string) string {
 
 func (m *Model) cmdImport(args string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	path := strings.TrimSpace(args)
 	if path == "" {
-		m.addNotice("usage: /import <path>")
+		m.addWarn("usage: /import <path>")
 		return nil
 	}
 	header, _, err := session.ReadEntries(path)
@@ -711,22 +711,22 @@ func (m *Model) finishImport(path string, mode session.ImportMode) tea.Cmd {
 	m.historyBuf = ""
 	m.lastAssistant = ""
 	m.reseed()
-	m.addNotice("imported " + sess.ID())
+	m.addSuccess("imported " + sess.ID())
 	return nil
 }
 
 func (m *Model) cmdClone(string) tea.Cmd {
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	if m.running {
-		m.addNotice("当前回合还在运行，按 Esc 中断")
+		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
 	src := m.cfg.Agent.SessionPath()
 	if src == "" {
-		m.addNotice("no session to clone")
+		m.addWarn("no session to clone")
 		return nil
 	}
 	sess, err := session.CloneFrom(m.cfg.Home, m.cfg.Cwd, src)
@@ -741,7 +741,7 @@ func (m *Model) cmdClone(string) tea.Cmd {
 	m.historyBuf = ""
 	m.lastAssistant = ""
 	m.reseed()
-	m.addNotice("cloned to " + sess.ID())
+	m.addSuccess("cloned to " + sess.ID())
 	return nil
 }
 

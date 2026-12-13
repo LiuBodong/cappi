@@ -15,7 +15,7 @@ type blockRange struct {
 // queueInput 在运行中把输入排进 steering 或 follow-up 队列。
 func (m *Model) queueInput(kind string) tea.Cmd {
 	if len(m.pendingImages) > 0 {
-		m.addNotice("图片不能排队，等本回合结束再发送")
+		m.addWarn("图片不能排队，等本回合结束再发送")
 		return nil
 	}
 	text := strings.TrimSpace(m.editor.Value())
@@ -42,7 +42,7 @@ func (m *Model) queueInput(kind string) tea.Cmd {
 func (m *Model) dequeue() {
 	text, _, ok := m.cfg.Agent.DequeueLast()
 	if !ok {
-		m.addNotice("queue is empty")
+		m.addWarn("queue is empty")
 		return
 	}
 	m.queue = m.cfg.Agent.QueueState()
@@ -57,7 +57,7 @@ func (m *Model) dequeue() {
 
 func (m *Model) cycleModel(delta int) tea.Cmd {
 	if len(m.cfg.Models) == 0 {
-		m.addNotice("no models")
+		m.addWarn("no models")
 		return nil
 	}
 	current := -1

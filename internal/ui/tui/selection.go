@@ -102,10 +102,10 @@ func (m *Model) handleMouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
 	m.selection = selectionState{}
 	m.refreshViewport()
 	if strings.TrimSpace(text) == "" {
-		m.addNotice("没有选中文本")
+		m.addWarn("没有选中文本")
 		return nil
 	}
-	m.addNotice(fmt.Sprintf("copied %d characters", utf8.RuneCountInString(text)))
+	m.addSuccess(fmt.Sprintf("copied %d characters", utf8.RuneCountInString(text)))
 	return tea.SetClipboard(text)
 }
 

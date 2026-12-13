@@ -15,6 +15,7 @@ type IconGlyphs struct {
 	Git        string
 	Working    string
 	Done       string
+	Info       string
 	Context    string
 	Model      string
 	Thinking   string
@@ -42,7 +43,7 @@ type IconGlyphs struct {
 
 var nerdGlyphs = IconGlyphs{
 	Cwd: "\uf07c", Host: "\uf233", Session: "\uf02b", Git: "\uf418",
-	Working: "\uf017", Done: "\uf00c", Context: "\uf0c9", Model: "\uf121",
+	Working: "\uf017", Done: "\uf00c", Info: "\uf05a", Context: "\uf0c9", Model: "\uf121",
 	Thinking: "\uf0eb", Input: "\uf093", Output: "\uf019", CacheHit: "\uf1c0",
 	Cost: "\uf155", Speed: "󰓅", Latency: "\uf252", Stall: "\uf071",
 	Extensions: "\uf1e6", Ahead: "↑", Behind: "↓", Diverged: "⇕",
@@ -52,7 +53,7 @@ var nerdGlyphs = IconGlyphs{
 
 var unicodeGlyphs = IconGlyphs{
 	Cwd: "📁", Host: "⌂", Session: "🔖", Git: "🌿",
-	Working: "◷", Done: "✓", Context: "≡", Model: "💻",
+	Working: "◷", Done: "✓", Info: "ℹ", Context: "≡", Model: "💻",
 	Thinking: "💡", Input: "↑", Output: "↓", CacheHit: "💾",
 	Cost: "$", Speed: "⚡", Latency: "⌛", Stall: "⚠",
 	Extensions: "🔌", Ahead: "↑", Behind: "↓", Diverged: "↕",
@@ -62,7 +63,7 @@ var unicodeGlyphs = IconGlyphs{
 
 var asciiGlyphs = IconGlyphs{
 	Cwd: "@", Host: "h", Session: "s", Git: "*",
-	Working: "o", Done: "+", Context: "#", Model: "M",
+	Working: "o", Done: "+", Info: "i", Context: "#", Model: "M",
 	Thinking: "~", Input: "^", Output: "v", CacheHit: "c",
 	Cost: "$", Speed: ">", Latency: "~", Stall: "!",
 	Extensions: "&", Ahead: "^", Behind: "v", Diverged: "^v",

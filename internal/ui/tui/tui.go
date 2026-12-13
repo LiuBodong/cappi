@@ -331,7 +331,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.historyBuf = ""
 		m.lastAssistant = ""
 		m.reseed()
-		m.addNotice(fmt.Sprintf("forked at %s (branch summary written)", msg.entry))
+		m.addSuccess(fmt.Sprintf("forked at %s (branch summary written)", msg.entry))
 		return m, nil
 
 	case compactDoneMsg:
@@ -341,10 +341,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if !msg.result.Compacted {
-			m.addNotice("nothing to compact")
+			m.addWarn("nothing to compact")
 			return m, nil
 		}
-		m.addNotice(fmt.Sprintf("compacted: %d -> %d tokens", msg.result.TokensBefore, msg.result.TokensAfter))
+		m.addSuccess(fmt.Sprintf("compacted: %d -> %d tokens", msg.result.TokensBefore, msg.result.TokensAfter))
 		return m, nil
 
 	case toastTickMsg:
@@ -605,7 +605,7 @@ func (m *Model) submit(text, skill string) tea.Cmd {
 
 func (m *Model) submitDisplay(text, display, skill string) tea.Cmd {
 	if m.status == "summarizing branch" || m.status == "compacting" {
-		m.addNotice("后台任务还在运行，请稍候")
+		m.addWarn("后台任务还在运行，请稍候")
 		return nil
 	}
 	m.selection = selectionState{}
@@ -754,7 +754,7 @@ func (m *Model) handleAgentEvent(event agent.Event) tea.Cmd {
 		m.phase = "waiting"
 		return m.refreshProject(false)
 	case agent.Notice:
-		m.addNotice(e.Text)
+		m.addWarn(e.Text)
 	case agent.QueueUpdate:
 		m.queue = e.State
 	case agent.UserPrompt:

@@ -1576,7 +1576,7 @@ stdin 或 stdout 不是终端时（管道、重定向、CI），退回纯文本�
 | `prompt` | 分节顺序、AGENTS.md 从近到远、大小上限 |
 | `prompt/skills` | SKILL.md 发现、frontmatter 校验、冲突优先级、XML 转义 |
 | `ui/render` | 代码块围栏、缩进、颜色、未闭合代码块 |
-| `ui/tui` | 命令面板过滤、提交与事件循环、工具块预览与展开、Markdown 回退、流式 Markdown 与宽度重排、转写行缓存一致性、面板宽度、git 解析、运行时探测、两行底栏收缩、token 格式化 |
+| `ui/tui` | 命令面板过滤、提交与事件循环、工具块预览与展开、Markdown 回退、流式 Markdown 与宽度重排、转写行缓存一致性、通知分层配色、面板宽度、git 解析、运行时探测、两行底栏收缩、token 格式化 |
 | `ui/json` | 事件字段、工具参数、durationMs、并发 Emit 的行完整性 |
 | `config` | 默认模型/思考等级写回只改目标字段、保留未知字段、文件不存在时创建 |
 
@@ -1869,4 +1869,11 @@ require (
 - 模型默认值只改 `models.json` 顶层的 `default`，思考等级只改 `config.json` 的 `thinkingLevel`；两者都用临时文件 + rename 原子写入，未知字段原样保留。
 - 当前生效项在列表里用对勾标记，打开面板时直接把光标放在该项上，标题旁提示 `ctrl+s 设为默认`，避免把“选中高亮”误读成“当前值”。
 - 保存动作通过 `tui.Config.SetDefaultModel` / `SetDefaultThinking` 回调交给 `main` 接线，TUI 不直接读写配置文件。
+
+### 20.9 通知配色（2026-12-13）
+
+- 通知按语义分四类：信息（紫 `Accent` + `Info` 图标）、成功（绿 `Green` + `Done`）、警告（黄 `Yellow` + `Stall`）、错误（红 `Red` + `Deleted`）。
+- 之前所有通知都走警告样式：黄色图标配灰底，连“模型已切换”“已设为默认”这种成功提示也像警告；`toastSuccess` 定义了却从未使用。
+- 成功类走 `addSuccess`（复制、导出、导入、恢复、重命名、切换模型/思考等级等），限制与失败提示走 `addWarn`，中性状态保留 `addNotice`。
+- 停留时间：信息/成功 3 秒，警告 5 秒，错误 6 秒；错误同时保留在转写区。
 
