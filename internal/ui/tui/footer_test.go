@@ -64,7 +64,7 @@ func TestWelcomePanel(t *testing.T) {
 
 	lines := strings.Split(m.renderWelcome(80), "\n")
 	plain := stripANSI(strings.Join(lines, "\n"))
-	for _, want := range []string{"cappi 0.1.0", "qwen", "Commands", "/help", "[Context]", "[Skills]", "pdf-tools"} {
+	for _, want := range []string{"cappi 0.1.0", "qwen", "Commands", "/help", "[AGENTS.md]", "[Skills]", "pdf-tools"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("welcome missing %q:\n%s", want, plain)
 		}
@@ -73,6 +73,39 @@ func TestWelcomePanel(t *testing.T) {
 		if got := lipgloss.Width(line); got != 80 {
 			t.Fatalf("line %d width = %d:\n%s", i, got, stripANSI(line))
 		}
+	}
+}
+
+func TestWelcomePanelListsAgents(t *testing.T) {
+	m := testModel(t, Config{
+		Version:  "0.1.0",
+		Cwd:      "/data/Code/Go/cappi",
+		UserHome: "/home/user",
+		Agents: []prompt.ProjectInstructions{
+			{Path: "/home/user/.agents/AGENTS.md"},
+			{Path: "/home/user/.cappi/AGENTS.md", Truncated: true},
+			{Path: "/data/Code/Go/cappi/AGENTS.md"},
+			{Path: "/tmp/AGENTS.md"},
+			{Path: "/tmp/extra/AGENTS.md"},
+		},
+	})
+	m.width = 80
+
+	plain := stripANSI(m.renderWelcome(80))
+	for _, want := range []string{
+		"[AGENTS.md]",
+		"~/.agents/AGENTS.md",
+		"~/.cappi/AGENTS.md (truncated)",
+		"/data/Code/Go/cappi/AGENTS.md",
+		"/tmp/AGENTS.md",
+		"+1 more",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("welcome missing %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "/tmp/extra/AGENTS.md") {
+		t.Fatalf("welcome should cap the agent list:\n%s", plain)
 	}
 }
 

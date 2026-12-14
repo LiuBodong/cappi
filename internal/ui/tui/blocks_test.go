@@ -44,8 +44,8 @@ func TestRenderToolPreviewAndExpand(t *testing.T) {
 
 	preview := m.renderBlock(tool)
 	plain := stripANSI(preview)
-	if !strings.Contains(plain, "✓ bash(ls)") {
-		t.Fatalf("missing success header:\n%s", plain)
+	if !strings.Contains(plain, "● bash(ls)") {
+		t.Fatalf("missing success marker:\n%s", plain)
 	}
 	if strings.Contains(plain, "line6") {
 		t.Fatalf("preview should hide line6:\n%s", plain)
@@ -62,8 +62,35 @@ func TestRenderToolPreviewAndExpand(t *testing.T) {
 
 	tool.toolErr = true
 	errorView := stripANSI(m.renderBlock(tool))
-	if !strings.Contains(errorView, "✗ bash(ls)") || !strings.Contains(errorView, "Failed") {
+	if !strings.Contains(errorView, "● bash(ls)") || !strings.Contains(errorView, "Failed") {
 		t.Fatalf("missing error header:\n%s", errorView)
+	}
+}
+
+// 工具块行首有状态圆点；运行中显示动态计时。
+func TestToolMarkerAndRunningElapsed(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp"})
+	m.width = 60
+	running := &block{
+		kind:      blockTool,
+		toolName:  "bash",
+		toolArgs:  "sleep 5",
+		toolStart: time.Now().Add(-3 * time.Second),
+	}
+	out := stripANSI(m.renderBlock(running))
+	if !strings.Contains(out, "● bash(sleep 5)") {
+		t.Fatalf("missing marker:\n%s", out)
+	}
+	if !strings.Contains(out, "Running · 3s") {
+		t.Fatalf("missing running elapsed:\n%s", out)
+	}
+
+	running.toolDone = true
+	running.toolDur = 3 * time.Second
+	running.toolStart = time.Time{}
+	done := stripANSI(m.renderBlock(running))
+	if !strings.Contains(done, "Done") || strings.Contains(done, "Running") {
+		t.Fatalf("done rendering:\n%s", done)
 	}
 }
 

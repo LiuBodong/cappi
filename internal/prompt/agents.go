@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"cappi/internal/config"
 )
 
 const (
@@ -19,10 +21,38 @@ type ProjectInstructions struct {
 	Truncated bool
 }
 
-// LoadAgents 从 cwd 向上收集每一层的 AGENTS.md，返回顺序是根目录到 cwd。
+// LoadAgents 收集全局和项目的 AGENTS.md，返回顺序为全局在前、根目录到 cwd 在后。
+// 全局位置是 ~/.agents/AGENTS.md 和 cappi 配置目录下的 AGENTS.md
+// （~/.cappi/AGENTS.md，设置 CAPPI_HOME 后为 $CAPPI_HOME/AGENTS.md）。
 func LoadAgents(cwd string) ([]ProjectInstructions, []string) {
-	var dirs []string
+	userHome, _ := os.UserHomeDir()
+	cappiHome, _ := config.Home()
+	return loadAgents(cwd, userHome, cappiHome)
+}
+
+func loadAgents(cwd, userHome, cappiHome string) ([]ProjectInstructions, []string) {
+	var paths []string
+	seen := map[string]bool{}
+	addPath := func(path string) {
+		if path == "" {
+			return
+		}
+		path = filepath.Clean(path)
+		if seen[path] {
+			return
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+
+	if userHome != "" {
+		addPath(filepath.Join(userHome, ".agents", "AGENTS.md"))
+	}
+	if cappiHome != "" {
+		addPath(filepath.Join(cappiHome, "AGENTS.md"))
+	}
 	dir := cwd
+	var dirs []string
 	for {
 		dirs = append(dirs, dir)
 		parent := filepath.Dir(dir)
@@ -31,12 +61,14 @@ func LoadAgents(cwd string) ([]ProjectInstructions, []string) {
 		}
 		dir = parent
 	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		addPath(filepath.Join(dirs[i], "AGENTS.md"))
+	}
 
 	var instructions []ProjectInstructions
 	var warnings []string
 	total := 0
-	for i := len(dirs) - 1; i >= 0; i-- {
-		path := filepath.Join(dirs[i], "AGENTS.md")
+	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			if !os.IsNotExist(err) {

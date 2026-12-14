@@ -51,7 +51,7 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	if m.isDoubleClick(msg.X, msg.Y) && !m.toolRowAt(msg.Y) {
+	if m.isDoubleClick(msg.X, msg.Y) && !m.toggleRowAt(msg.Y) {
 		if start, end, hit := m.wordRangeAt(pos); hit {
 			m.selection = selectionState{
 				active:   true,
@@ -174,7 +174,7 @@ func (m *Model) handleMouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
 	if !m.selection.moved {
 		m.selection = selectionState{}
 		m.refreshViewport()
-		m.toggleToolAt(msg.Y)
+		m.toggleBlockAt(msg.Y)
 		return nil
 	}
 	text := m.selectedText()
@@ -460,20 +460,32 @@ func (m *Model) decorateSelection(lines []string) []string {
 	return out
 }
 
-// toggleToolAt 在单击（而不是拖选）时保留原来的工具行展开行为。
-func (m *Model) toggleToolAt(y int) {
+// toggleBlockAt 在单击（而不是拖选）时切换工具块或思考块的展开状态。
+func (m *Model) toggleBlockAt(y int) {
 	r := m.rangeAtRow(y)
-	if r == nil || r.kind != blockTool {
+	if r == nil || r.block == nil {
 		return
 	}
-	r.block.expanded = !r.block.expanded
+	b := r.block
+	switch r.kind {
+	case blockTool:
+		b.expanded = !b.expanded
+	case blockThinking:
+		if m.thinkingExpanded(b) {
+			b.thinking = thinkingClosed
+		} else {
+			b.thinking = thinkingOpen
+		}
+	default:
+		return
+	}
 	m.rebuildHistory()
 }
 
-// toolRowAt 判断屏幕行是否落在可点击展开的工具块内。
-func (m *Model) toolRowAt(y int) bool {
+// toggleRowAt 判断屏幕行是否落在单击会切换展开状态的块内。
+func (m *Model) toggleRowAt(y int) bool {
 	r := m.rangeAtRow(y)
-	return r != nil && r.kind == blockTool
+	return r != nil && (r.kind == blockTool || r.kind == blockThinking)
 }
 
 func (m *Model) rangeAtRow(y int) *blockRange {

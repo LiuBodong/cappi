@@ -173,6 +173,15 @@ type turnDoneMsg struct {
 	run int
 }
 
+// animTickMsg 驱动运行中块的闪烁标记和 Running 计时。
+type animTickMsg struct{ run int }
+
+func animTick(run int) tea.Cmd {
+	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg {
+		return animTickMsg{run: run}
+	})
+}
+
 type projectStateMsg struct{ state projectState }
 
 type rowAttempt struct {
@@ -226,7 +235,7 @@ func newModel(cfg Config) *Model {
 	m.editor = editor
 	m.applyEditorTheme()
 
-	m.spinner = spinner.New(spinner.WithSpinner(spinner.Line), spinner.WithStyle(m.theme.Accent))
+	m.spinner = spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(m.theme.Accent))
 
 	m.addStartupInfo()
 	if len(cfg.Agent.Messages()) > 0 {
@@ -406,9 +415,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		if m.running {
+			// 思考停顿（没有新 token）时也要让行首的旋转指示继续转。
+			if m.current != nil && m.current.kind == blockThinking && !m.current.final {
+				m.refreshViewport()
+			}
 			return m, cmd
 		}
 		return m, nil
+
+	case animTickMsg:
+		if !m.running || msg.run != m.runSeq {
+			return m, nil
+		}
+		if m.toolRunning() {
+			m.rebuildHistory()
+		} else {
+			m.refreshViewport()
+		}
+		return m, animTick(msg.run)
 	}
 
 	var cmd tea.Cmd
@@ -756,7 +780,17 @@ func (m *Model) submitDisplay(text, display, skill string) tea.Cmd {
 		}
 		close(ch)
 	}()
-	return tea.Batch(m.waitEvent(), m.spinner.Tick)
+	return tea.Batch(m.waitEvent(), m.spinner.Tick, animTick(run))
+}
+
+// toolRunning 判断是否有正在执行的工具块（需要周期刷新计时和闪烁标记）。
+func (m *Model) toolRunning() bool {
+	for _, b := range m.blocks {
+		if b.kind == blockTool && !b.toolDone {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) imageDisplay() string {
@@ -948,6 +982,7 @@ func (m *Model) handleAgentEvent(event agent.Event) tea.Cmd {
 			toolArgs:  toolSummary(e.Call),
 			toolStats: toolCallStats(e.Call),
 			toolRaw:   e.Call.Arguments,
+			toolStart: time.Now(),
 		})
 	case agent.ToolEnd:
 		m.finishCurrent()
@@ -1155,6 +1190,10 @@ func (m *Model) finishCurrent() {
 		b.renderedBytes = len(b.text)
 		b.renderedAt = time.Now()
 	}
+	if b.kind == blockThinking {
+		// 标题里的 spinner 要换成 ✓，丢掉流式期间的缓存。
+		b.rendered = ""
+	}
 	m.rebuildHistory()
 }
 
@@ -1175,6 +1214,7 @@ func (m *Model) endTool(e agent.ToolEnd) {
 			toolArgs:  toolSummary(e.Call),
 			toolStats: toolCallStats(e.Call),
 			toolRaw:   e.Call.Arguments,
+			toolStart: time.Now().Add(-e.Duration),
 		}
 		m.blocks = append(m.blocks, target)
 	}
@@ -1303,7 +1343,8 @@ func (m *Model) rebuildHistory() {
 			kind:  blk.kind,
 			block: blk,
 		})
-		visual += height + 1
+		// 块之间没有空行：每个块写入后只补了一个换行符。
+		visual += height
 	}
 	m.historyBuf = b.String()
 	m.historyLines = strings.Split(m.historyBuf, "\n")

@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,16 +34,19 @@ type block struct {
 	renderedWidth int
 	renderedBytes int
 	renderedAt    time.Time
-	copies        []codeCopy
-	lineStart     int
-	skill         string
-	final         bool
+	// renderedThinking 记住渲染时的展开状态，状态切换后缓存失效。
+	renderedThinking bool
+	copies           []codeCopy
+	lineStart        int
+	skill            string
+	final            bool
 
 	toolID       string
 	toolName     string
 	toolArgs     string
 	toolStats    string
 	toolRaw      json.RawMessage
+	toolStart    time.Time
 	toolDone     bool
 	toolErr      bool
 	toolDetail   string
@@ -50,7 +54,17 @@ type block struct {
 	toolProgress string
 	toolDur      time.Duration
 	expanded     bool
+	thinking     thinkingView
 }
+
+// thinkingView 是单个思考块的展开状态，零值跟随全局 hideThinking。
+type thinkingView int
+
+const (
+	thinkingDefault thinkingView = iota
+	thinkingOpen
+	thinkingClosed
+)
 
 const (
 	toolPreviewLines = 4
@@ -94,15 +108,16 @@ func (m *Model) renderBlock(b *block) string {
 		}
 		return m.theme.Text.Render(b.text)
 	case blockThinking:
-		if m.hideThinking {
-			return m.renderThinking(b)
-		}
-		// 思考块是原始文本，每个 delta 都重排代价很高；和 Markdown 一样限量刷新。
-		if b.rendered != "" && b.renderedWidth == m.width && b.renderedBytes == len(b.text) {
+		// 折叠状态、闪烁标记和 Running 计时都在渲染结果里，定稿后缓存才可靠；
+		// 展开状态或宽度变化时必须立即重排。
+		expanded := m.thinkingExpanded(b)
+		stateOK := b.rendered != "" && b.renderedThinking == expanded && b.renderedWidth == m.width
+		if b.final && stateOK && b.renderedBytes == len(b.text) {
 			return b.rendered
 		}
-		if b.final || b.rendered == "" || time.Since(b.renderedAt) >= streamRenderInterval {
+		if !stateOK || time.Since(b.renderedAt) >= streamRenderInterval {
 			b.rendered = m.renderThinking(b)
+			b.renderedThinking = expanded
 			b.renderedWidth = m.width
 			b.renderedBytes = len(b.text)
 			b.renderedAt = time.Now()
@@ -127,43 +142,73 @@ func (m *Model) renderBlock(b *block) string {
 	return b.text
 }
 
+// thinkingExpanded 决定思考块是否显示完整内容：单击切换会覆盖全局 hideThinking。
+func (m *Model) thinkingExpanded(b *block) bool {
+	switch b.thinking {
+	case thinkingOpen:
+		return true
+	case thinkingClosed:
+		return false
+	}
+	return !m.hideThinking
+}
+
+// blinkOn 每 500ms 翻转一次，给运行中的块做闪烁标记。
+func blinkOn() bool {
+	return time.Now().UnixMilli()/500%2 == 0
+}
+
+// toolMarker 是工具块行首的圆点：绿=完成、红=失败、黄=运行中（闪烁）。
+func (m *Model) toolMarker(b *block) string {
+	glyph := m.glyphs.ToolCall
+	switch {
+	case b.toolDone && b.toolErr:
+		return m.theme.Red.Render(glyph)
+	case b.toolDone:
+		return m.theme.Green.Render(glyph)
+	case blinkOn():
+		return m.theme.Yellow.Render(glyph)
+	default:
+		return m.theme.Dim.Render(glyph)
+	}
+}
+
+// thinkingMarker 思考中显示旋转指示，完成后变成实心圆。
+func (m *Model) thinkingMarker(b *block) string {
+	if b.final {
+		return m.theme.Accent.Render(m.glyphs.ToolCall)
+	}
+	return m.spinner.View()
+}
+
+// renderThinking 渲染思考块：首行是标记和 think 标题，正文可折叠。
 func (m *Model) renderThinking(b *block) string {
-	if !m.hideThinking {
-		// 思考内容是原始文本，模型偶尔会输出一长串空行。逐行渲染非空行，
-		// 既不会留下大片空白，也不会被多行样式对齐补成整行空格。
-		style := m.theme.Dim.Italic(true)
-		lines := nonBlankLines(b.text)
-		if len(lines) == 0 {
-			return style.Render("… ")
-		}
-		var out strings.Builder
-		out.WriteString(style.Render("… " + lines[0]))
-		for _, line := range lines[1:] {
+	header := m.thinkingMarker(b) + " " + m.theme.Text.Render("think")
+	var out strings.Builder
+	out.WriteString(header)
+
+	// 思考内容是原始文本，模型偶尔会输出一长串空行。逐行渲染非空行，
+	// 既不会留下大片空白，也不会被多行样式对齐补成整行空格。
+	if m.thinkingExpanded(b) {
+		for _, line := range nonBlankLines(b.text) {
 			out.WriteString("\n  ")
-			out.WriteString(style.Render(line))
+			out.WriteString(m.theme.Dim.Italic(true).Render(line))
 		}
 		return out.String()
 	}
 	peekLines := m.ui.ThinkingPeek.Lines
-	status := m.spinner.View()
-	if b.final {
-		status = m.theme.Green.Render(m.glyphs.Done)
-	}
-	header := m.theme.Dim.Render(m.glyphs.Thinking+" think") + " " + status
 	if peekLines <= 0 {
-		return header
+		return out.String()
 	}
 	lines := nonEmptyLines(b.text)
 	if len(lines) == 0 {
-		return header
+		return out.String()
 	}
 	start := len(lines) - peekLines
 	if start < 0 {
 		start = 0
 	}
 	width := max(16, m.contentWidth()-lipgloss.Width(header)-2)
-	var out strings.Builder
-	out.WriteString(header)
 	for _, line := range lines[start:] {
 		out.WriteString("\n  ")
 		out.WriteString(m.theme.Dim.Render(truncate(line, width)))
@@ -199,9 +244,8 @@ func (m *Model) renderTool(b *block, width int) string {
 		return m.renderToolNative(b, width)
 	}
 
-	symbol := m.toolSymbol(b)
-	title := symbol + " " + m.theme.Bold.Render(b.toolName) + "(" + m.theme.Muted.Render(b.toolArgs) + ")"
-	status := m.theme.Yellow.Render("running")
+	title := m.toolMarker(b) + " " + m.theme.Bold.Render(b.toolName) + "(" + m.theme.Muted.Render(b.toolArgs) + ")"
+	status := m.theme.Yellow.Render("Running")
 	if b.toolDone {
 		status = m.theme.Green.Render("Done")
 		if b.toolErr {
@@ -217,6 +261,11 @@ func (m *Model) renderTool(b *block, width int) string {
 	}
 	if b.toolDone && b.toolDur > 0 {
 		status += m.theme.Dim.Render(" · " + formatDuration(b.toolDur))
+	}
+	if !b.toolDone && !b.toolStart.IsZero() {
+		if elapsed := time.Since(b.toolStart); elapsed >= time.Second {
+			status += m.theme.Dim.Render(" · " + formatElapsed(elapsed))
+		}
 	}
 	summary := m.theme.Dim.Render("  "+m.glyphs.ToolResult+"  ") + status
 
@@ -268,20 +317,6 @@ func slicesContains(values []string, target string) bool {
 	return false
 }
 
-func (m *Model) toolSymbol(b *block) string {
-	if b.toolDone {
-		if b.toolErr {
-			return m.theme.Red.Render(m.glyphs.Deleted)
-		}
-		return m.theme.Green.Render(m.glyphs.Done)
-	}
-	// 运行中状态点每秒在 accent / dim 间脉动；spinner 的 tick 会持续触发重绘。
-	if time.Now().Unix()%2 == 0 {
-		return m.theme.Accent.Render(m.glyphs.ToolCall)
-	}
-	return m.theme.Dim.Render(m.glyphs.ToolCall)
-}
-
 func (m *Model) renderToolNative(b *block, width int) string {
 	style := m.theme.ToolPendingBg
 	if b.toolDone {
@@ -290,8 +325,15 @@ func (m *Model) renderToolNative(b *block, width int) string {
 			style = m.theme.ToolErrorBg
 		}
 	}
-	header := m.toolSymbol(b) + " " + m.theme.Bold.Render(b.toolName) + " " + m.theme.Muted.Render(b.toolArgs)
+	header := m.toolMarker(b) + " " + m.theme.Bold.Render(b.toolName) + " " + m.theme.Muted.Render(b.toolArgs)
 	lines := []string{header}
+	if !b.toolDone && !b.toolStart.IsZero() {
+		status := "Running"
+		if elapsed := time.Since(b.toolStart); elapsed >= time.Second {
+			status += " · " + formatElapsed(elapsed)
+		}
+		lines = append(lines, m.theme.Dim.Render(status))
+	}
 	if detail := firstNonEmpty(b.toolStats, b.toolDetail); detail != "" && b.toolDone {
 		lines = append(lines, m.theme.Dim.Render(detail+" · "+formatDuration(b.toolDur)))
 	}
@@ -378,11 +420,19 @@ func (m *Model) renderWelcome(width int) string {
 		lines = append(lines, "")
 	}
 	if len(m.cfg.Agents) > 0 {
-		paths := make([]string, 0, len(m.cfg.Agents))
-		for _, instruction := range m.cfg.Agents {
-			paths = append(paths, instruction.Path)
+		lines = append(lines, m.theme.Accent.Render("[AGENTS.md]"))
+		const maxAgentPaths = 4
+		shown := min(len(m.cfg.Agents), maxAgentPaths)
+		for _, instruction := range m.cfg.Agents[:shown] {
+			path := m.displayHomePath(instruction.Path)
+			if instruction.Truncated {
+				path += " (truncated)"
+			}
+			lines = append(lines, m.theme.Dim.Render(truncateDisplay("  "+path, max(8, inner))))
 		}
-		lines = append(lines, m.theme.Accent.Render("[Context]")+" "+m.theme.Dim.Render(truncate(strings.Join(paths, "  "), max(16, inner-11))))
+		if rest := len(m.cfg.Agents) - shown; rest > 0 {
+			lines = append(lines, m.theme.Dim.Render(fmt.Sprintf("  +%d more", rest)))
+		}
 	}
 	if len(m.cfg.Skills) > 0 {
 		names := make([]string, 0, len(m.cfg.Skills))
@@ -403,6 +453,24 @@ func (m *Model) displayFullPath(maxWidth int) string {
 	parts := strings.Split(path, "/")
 	if len(parts) > 3 {
 		path = strings.Join(parts[:2], "/") + "/…/" + strings.Join(parts[len(parts)-2:], "/")
+	}
+	return path
+}
+
+// displayHomePath 把用户主目录缩写为 ~，其余路径原样返回。
+func (m *Model) displayHomePath(path string) string {
+	userHome := m.cfg.UserHome
+	if userHome == "" {
+		userHome = m.cfg.Home
+	}
+	if userHome == "" {
+		return path
+	}
+	if path == userHome {
+		return "~"
+	}
+	if strings.HasPrefix(path, userHome+string(filepath.Separator)) {
+		return "~" + strings.TrimPrefix(path, userHome)
 	}
 	return path
 }
@@ -543,6 +611,14 @@ func resultText(result tools.Result) string {
 		}
 	}
 	return b.String()
+}
+
+// formatElapsed 把运行中的耗时取整到秒，供 Running 状态动态展示。
+func formatElapsed(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
 }
 
 func formatDuration(d time.Duration) string {

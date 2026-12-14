@@ -20,7 +20,7 @@ func TestLoadAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	instructions, warnings := LoadAgents(sub)
+	instructions, warnings := loadAgents(sub, "", "")
 	if len(warnings) != 0 {
 		t.Fatalf("warnings = %v", warnings)
 	}
@@ -35,6 +35,82 @@ func TestLoadAgents(t *testing.T) {
 	}
 }
 
+// 全局文件先于项目文件：~/.agents/AGENTS.md、cappi 配置目录，再到项目根和 cwd。
+func TestLoadAgentsGlobalFirst(t *testing.T) {
+	root := t.TempDir()
+	userHome := filepath.Join(root, "home")
+	cappiHome := filepath.Join(root, "cappi")
+	project := filepath.Join(root, "project")
+	sub := filepath.Join(project, "sub")
+	for _, dir := range []string{
+		filepath.Join(userHome, ".agents"),
+		cappiHome,
+		sub,
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(userHome, ".agents", "AGENTS.md"): "global agents",
+		filepath.Join(cappiHome, "AGENTS.md"):           "global cappi",
+		filepath.Join(project, "AGENTS.md"):             "project root",
+		filepath.Join(sub, "AGENTS.md"):                 "project sub",
+	}
+	for path, content := range files {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	instructions, warnings := loadAgents(sub, userHome, cappiHome)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	want := []string{"global agents", "global cappi", "project root", "project sub"}
+	if len(instructions) != len(want) {
+		t.Fatalf("instructions = %+v", instructions)
+	}
+	for i, content := range want {
+		if instructions[i].Content != content {
+			t.Fatalf("instructions[%d] = %q, want %q", i, instructions[i].Content, content)
+		}
+	}
+}
+
+// LoadAgents 从用户目录和 cappi 配置目录（CAPPI_HOME 优先）解析全局文件。
+func TestLoadAgentsResolvesHomes(t *testing.T) {
+	root := t.TempDir()
+	userHome := filepath.Join(root, "home")
+	cappiHome := filepath.Join(root, "cappi-env")
+	if err := os.MkdirAll(filepath.Join(userHome, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cappiHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userHome, ".agents", "AGENTS.md"), []byte("global agents"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cappiHome, "AGENTS.md"), []byte("global cappi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", userHome)
+	t.Setenv("CAPPI_HOME", cappiHome)
+
+	project := filepath.Join(root, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	instructions, warnings := LoadAgents(project)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	if len(instructions) != 2 || instructions[0].Content != "global agents" || instructions[1].Content != "global cappi" {
+		t.Fatalf("instructions = %+v", instructions)
+	}
+}
+
 func TestLoadAgentsTruncates(t *testing.T) {
 	root := t.TempDir()
 	large := strings.Repeat("x", MaxAgentFileBytes+100)
@@ -42,7 +118,7 @@ func TestLoadAgentsTruncates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	instructions, _ := LoadAgents(root)
+	instructions, _ := loadAgents(root, "", "")
 	if len(instructions) != 1 || !instructions[0].Truncated {
 		t.Fatalf("instructions = %+v", instructions)
 	}
@@ -64,7 +140,7 @@ func TestLoadAgentsTotalLimit(t *testing.T) {
 		}
 	}
 
-	instructions, _ := LoadAgents(dir)
+	instructions, _ := loadAgents(dir, "", "")
 	if len(instructions) > 2 {
 		t.Fatalf("instructions = %d", len(instructions))
 	}
@@ -86,7 +162,7 @@ func TestLoadAgentsReadError(t *testing.T) {
 	if err := os.WriteFile(path, []byte("secret"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	instructions, warnings := LoadAgents(root)
+	instructions, warnings := loadAgents(root, "", "")
 	if len(instructions) != 0 || len(warnings) == 0 {
 		t.Fatalf("instructions=%v warnings=%v", instructions, warnings)
 	}

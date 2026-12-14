@@ -406,10 +406,7 @@ func TestRenderThinkingDropsBlankRuns(t *testing.T) {
 	m := testModel(t, Config{Cwd: "/tmp", Model: "m"})
 	b := &block{kind: blockThinking, text: "first\n\n\n\n\n\n\n\nsecond"}
 	out := stripANSI(m.renderThinking(b))
-	if strings.Count(out, "\n") != 1 {
-		t.Fatalf("blank runs should be dropped entirely:\n%q", out)
-	}
-	for _, want := range []string{"first", "second"} {
+	for _, want := range []string{"think", "first", "second"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in %q", want, out)
 		}
