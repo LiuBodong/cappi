@@ -166,7 +166,7 @@ func (m *Model) currentSetting() *settingRow {
 func (m *Model) handleSettingsKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	switch key {
-	case "esc", "q":
+	case "esc", "ctrl+c", "q":
 		m.closeSettings()
 		return nil
 	case "tab", "right", "l":

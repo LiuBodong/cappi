@@ -89,7 +89,7 @@ func (m *Model) recomputeSearch() {
 
 func (m *Model) handleSearchKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
-	case "esc", "ctrl+shift+f":
+	case "esc", "ctrl+c", "ctrl+shift+f":
 		m.closeSearch()
 		return nil
 	case "enter":

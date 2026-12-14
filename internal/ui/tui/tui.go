@@ -28,6 +28,8 @@ import (
 // doubleEscapeWindow 是“空输入时双击 Esc 打开对话树”的判定窗口。
 const doubleEscapeWindow = 500 * time.Millisecond
 
+const quitConfirmWindow = time.Second
+
 type ModelChoice struct {
 	Selector string
 	ID       string
@@ -118,6 +120,7 @@ type Model struct {
 	pendingImages    []ai.Image
 	toasts           []toast
 	lastEscape       time.Time
+	quitConfirmUntil time.Time
 
 	project     projectState
 	lastGitSync time.Time
@@ -197,7 +200,6 @@ func newModel(cfg Config) *Model {
 	m.viewport.MouseWheelEnabled = true
 
 	editor := textarea.New()
-	editor.Placeholder = "给 cappi 一个任务，/ 查看命令"
 	editor.ShowLineNumbers = false
 	editor.DynamicHeight = true
 	editor.MinHeight = 1
@@ -289,7 +291,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 
+	case tea.PasteMsg:
+		m.quitConfirmUntil = time.Time{}
+		// 继续交给下方的 editor.Update 处理粘贴。
+
 	case tea.MouseWheelMsg:
+		m.quitConfirmUntil = time.Time{}
 		if m.settings != nil {
 			return m, nil
 		}
@@ -302,6 +309,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.MouseClickMsg:
+		m.quitConfirmUntil = time.Time{}
 		return m, m.handleMouseClick(msg)
 
 	case tea.MouseMotionMsg:
@@ -411,6 +419,20 @@ func (m *Model) trackEscape(now time.Time, canDouble bool) bool {
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	if key == "ctrl+c" {
+		if msg.IsRepeat {
+			return m, nil
+		}
+		now := time.Now()
+		if now.Before(m.quitConfirmUntil) {
+			return m, tea.Quit
+		}
+		m.quitConfirmUntil = now.Add(quitConfirmWindow)
+		m.lastEscape = time.Time{}
+	} else {
+		m.quitConfirmUntil = time.Time{}
+	}
+
 	if m.tree != nil {
 		return m, m.tree.handleKey(m, msg)
 	}
@@ -457,13 +479,12 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.layout()
 			return m, nil
 		}
-		if strings.TrimSpace(m.editor.Value()) != "" {
+		if m.editor.Value() != "" {
 			m.editor.Reset()
 			m.paletteIndex = 0
 			m.layout()
-			return m, nil
 		}
-		return m, tea.Quit
+		return m, nil
 	}
 
 	// 命令面板打开时，上下键优先导航面板。
@@ -646,17 +667,15 @@ func (m *Model) recallHistory(direction int) {
 }
 
 func (m *Model) executeInput(input string) tea.Cmd {
-	if !strings.HasPrefix(strings.TrimSpace(input), "/") {
-		return m.submit(input, "")
-	}
-	name, args := splitCommand(input)
-	for _, cmd := range m.commands() {
-		if cmd.name == name {
-			return cmd.run(m, args)
+	if strings.HasPrefix(strings.TrimSpace(input), "/") {
+		name, args := splitCommand(input)
+		for _, cmd := range m.commands() {
+			if cmd.name == name {
+				return cmd.run(m, args)
+			}
 		}
 	}
-	m.addError("unknown command: /" + name + "（/help 查看命令）")
-	return nil
+	return m.submit(input, "")
 }
 
 func splitCommand(input string) (name, args string) {

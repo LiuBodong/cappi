@@ -32,22 +32,19 @@ type Config struct {
 }
 
 type Client struct {
-	cfg    Config
-	client oai.Client
+	cfg         Config
+	completions oai.ChatCompletionService
 }
 
 func New(cfg Config) *Client {
-	opts := []option.RequestOption{
-		option.WithAPIKey(cfg.APIKey),
-		option.WithMaxRetries(0),
-	}
+	opts := append(oai.DefaultClientOptions(), option.WithAPIKey(cfg.APIKey), option.WithMaxRetries(0))
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
 	}
 	for k, v := range cfg.ExtraHeaders {
 		opts = append(opts, option.WithHeader(k, v))
 	}
-	return &Client{cfg: cfg, client: oai.NewClient(opts...)}
+	return &Client{cfg: cfg, completions: oai.NewChatCompletionService(opts...)}
 }
 
 func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta)) (ai.Message, error) {
@@ -82,7 +79,7 @@ func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta
 		params.ReasoningEffort = shared.ReasoningEffort(req.ReasoningEffort)
 	}
 
-	stream := c.client.Chat.Completions.NewStreaming(ctx, params)
+	stream := c.completions.NewStreaming(ctx, params)
 	defer stream.Close()
 
 	var text, thinking strings.Builder

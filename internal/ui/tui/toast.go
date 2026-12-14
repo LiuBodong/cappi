@@ -32,7 +32,7 @@ func toastTick() tea.Cmd {
 }
 
 func (m *Model) addToast(text string, kind toastKind) {
-	text = strings.TrimSpace(text)
+	text = strings.Join(strings.Fields(ansi.Strip(text)), " ")
 	if text == "" {
 		return
 	}
@@ -78,37 +78,26 @@ func (m *Model) pruneToasts() {
 
 // overlayToasts 在视口右上角叠加临时通知。
 func (m *Model) overlayToasts(content string) string {
-	if len(m.toasts) == 0 || m.width <= 0 {
+	visible := m.toasts
+	if time.Now().Before(m.quitConfirmUntil) {
+		visible = append(visible[:len(visible):len(visible)], toast{text: "再按 Ctrl+C 退出", kind: toastInfo})
+	}
+	if len(visible) == 0 || m.width < 18 {
 		return content
 	}
 	lines := strings.Split(content, "\n")
-	start := 0
-	width := m.width
-	boxWidth := width / 2
-	if boxWidth > 46 {
-		boxWidth = 46
-	}
-	if boxWidth < 18 {
-		if width < 18 {
-			return content
-		}
-		boxWidth = 18
-	}
-	leftWidth := width - boxWidth
-	if leftWidth < 0 {
-		return content
-	}
+	maxWidth := min(46, max(18, m.width/2))
 
-	visible := m.toasts
 	if len(visible) > 3 {
 		visible = visible[len(visible)-3:]
 	}
 	for i := len(visible) - 1; i >= 0; i-- {
-		row := start + (len(visible) - 1 - i)
+		row := len(visible) - 1 - i
 		if row >= len(lines) {
 			break
 		}
-		box := m.toastBox(visible[i], boxWidth)
+		box := m.toastBox(visible[i], maxWidth)
+		leftWidth := m.width - lipgloss.Width(box)
 		left := ansi.Cut(lines[row], 0, leftWidth)
 		if pad := leftWidth - lipgloss.Width(left); pad > 0 {
 			left += strings.Repeat(" ", pad)
@@ -118,8 +107,8 @@ func (m *Model) overlayToasts(content string) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m *Model) toastBox(item toast, width int) string {
-	style := m.theme.ToolPendingBg.Inherit(m.theme.Text)
+func (m *Model) toastBox(item toast, maxWidth int) string {
+	bg := m.theme.ToolPendingBg
 	icon := m.glyphs.Info
 	iconStyle := m.theme.Accent
 	switch item.kind {
@@ -127,17 +116,15 @@ func (m *Model) toastBox(item toast, width int) string {
 		icon = m.glyphs.Stall
 		iconStyle = m.theme.Yellow
 	case toastSuccess:
-		style = m.theme.ToolSuccessBg.Inherit(m.theme.Text)
 		icon = m.glyphs.Done
 		iconStyle = m.theme.Green
 	case toastError:
-		style = m.theme.ToolErrorBg.Inherit(m.theme.Text)
 		icon = m.glyphs.Deleted
 		iconStyle = m.theme.Red
 	}
-	text := truncateDisplay(item.text, max(4, width-6))
-	line := iconStyle.Render(icon) + " " + text
-	return style.Width(width).Padding(0, 1).Render(line)
+	text := ansi.Truncate(item.text, maxWidth-lipgloss.Width(icon)-3, "…")
+	// 两段分别带底色，图标末尾的 ANSI reset 不会切断正文背景。
+	return iconStyle.Inherit(bg).Render(" "+icon) + m.theme.Text.Inherit(bg).Render(" "+text+" ")
 }
 
 // truncateDisplay 按终端显示宽度截断，避免 CJK 文本把通知撑出屏幕。

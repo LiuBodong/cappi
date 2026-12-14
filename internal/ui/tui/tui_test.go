@@ -85,6 +85,23 @@ func TestPaletteEnterExecutesCommand(t *testing.T) {
 	}
 }
 
+func TestEnterSendsAbsolutePathAsMessage(t *testing.T) {
+	for _, input := range []string{"/data/xxx", "/model/config.json 帮我看看这个文件"} {
+		t.Run(input, func(t *testing.T) {
+			ag := agent.New(&fakeProvider{}, tools.NewRegistry(), "", 1024, 10)
+			ag.AttachSession(session.NewMemory())
+			m := testModel(t, Config{Agent: ag})
+			m.editor.SetValue(input)
+
+			_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if !m.running || len(m.history) != 1 || m.history[0] != input {
+				t.Fatalf("Enter should send %q as a user message, history = %v", input, m.history)
+			}
+			drainCmds(t, m, cmd)
+		})
+	}
+}
+
 func TestSeedsHistoryOnStartup(t *testing.T) {
 	mem := session.NewMemory()
 	if err := mem.AppendMessage(ai.UserMessage("earlier question")); err != nil {

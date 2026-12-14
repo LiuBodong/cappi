@@ -32,7 +32,7 @@ func (m *Model) promptView() string {
 
 func (m *Model) handlePromptKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
-	case "esc":
+	case "esc", "ctrl+c":
 		m.closePrompt()
 		return nil
 	case "enter":
