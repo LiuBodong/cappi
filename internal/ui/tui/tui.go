@@ -130,6 +130,7 @@ type Model struct {
 
 	history          []string
 	historyIndex     int
+	shell            shellState
 	sessionSort      string
 	sessionNamedOnly bool
 	pendingImages    []ai.Image
@@ -439,7 +440,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case animTickMsg:
-		if !m.running || msg.run != m.runSeq {
+		if msg.run != m.runSeq {
+			return m, nil
+		}
+		if !m.running && !m.hasRunningShell() {
 			return m, nil
 		}
 		if m.toolRunning() {
@@ -448,6 +452,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshViewport()
 		}
 		return m, animTick(msg.run)
+
+	case shellProgressMsg:
+		if msg.block != nil && !msg.block.toolDone {
+			msg.block.toolProgress = msg.text
+			m.rebuildHistory()
+		}
+		return m, m.waitShell(msg.seq)
+
+	case shellDoneMsg:
+		m.handleShellDone(msg)
+		return m, m.refreshProject(true)
 	}
 
 	var cmd tea.Cmd
@@ -516,6 +531,24 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.layout()
 		return m, cmd
 	}
+	if m.shell.completion.active {
+		switch key {
+		case "up":
+			m.moveShellCompletion(-1)
+			return m, nil
+		case "down":
+			m.moveShellCompletion(1)
+			return m, nil
+		case "esc":
+			m.closeShellCompletion()
+			return m, nil
+		}
+		if action, bound := m.keymap.Action(key); bound && (action == ActionCompletion || action == ActionSend) {
+			m.applyShellCompletion()
+			return m, nil
+		}
+		m.closeShellCompletion()
+	}
 
 	if doubleEsc {
 		m.paletteIndex = 0
@@ -525,6 +558,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		if m.running {
 			m.interrupt()
+			return m, nil
+		}
+		if m.hasRunningShell() {
+			m.cancelShell()
 			return m, nil
 		}
 		if len(m.pendingImages) > 0 {
@@ -568,6 +605,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.layout()
 				return m, cmd
 			}
+			if cmd, ok := m.trySubmitShell(); ok {
+				return m, cmd
+			}
 			if m.running {
 				return m, m.queueInput("")
 			}
@@ -600,7 +640,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 				m.paletteIndex = 0
 				m.layout()
+				return m, nil
 			}
+			m.completeShell()
 			return m, nil
 		case ActionCancel:
 			if paletteOpen {
@@ -611,6 +653,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			if m.running {
 				m.interrupt()
+				return m, nil
+			}
+			if m.hasRunningShell() {
+				m.cancelShell()
 				return m, nil
 			}
 			m.editor.Reset()
@@ -659,6 +705,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case ActionPasteImage:
 			return m, m.pasteImage()
 		case ActionFollowUp:
+			if cmd, ok := m.trySubmitShell(); ok {
+				return m, cmd
+			}
 			if m.running {
 				return m, m.queueInput("follow-up")
 			}
@@ -689,6 +738,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.editor, cmd = m.editor.Update(msg)
 	if m.editor.Value() != before {
 		m.paletteIndex = 0
+		m.shell.completion = shellCompletion{}
 		m.layout()
 	}
 	return m, cmd
@@ -937,6 +987,7 @@ func (m *Model) applyTurnDone(msg turnDoneMsg) {
 	m.runDur = time.Since(m.runStart)
 	m.status = "done"
 	m.queue = m.cfg.Agent.QueueState()
+	m.flushShellHistory()
 	if msg.err != nil {
 		m.status = ""
 		if errors.Is(msg.err, context.Canceled) {
@@ -971,6 +1022,7 @@ func (m *Model) interrupt() {
 	// D1：中断丢弃 follow-up；agent 的队列更新事件已随旧代次过期，这里直接同步显示。
 	m.queue = m.cfg.Agent.QueueState()
 	m.queue.FollowUp = 0
+	m.flushShellHistory()
 	m.addInterrupt()
 }
 
@@ -1454,6 +1506,8 @@ func (m *Model) layout() {
 	paletteHeight := 0
 	if m.picker != nil {
 		paletteHeight = strings.Count(m.picker.view(m), "\n") + 1
+	} else if view := m.shellCompletionView(); view != "" {
+		paletteHeight = strings.Count(view, "\n") + 1
 	} else if view := m.paletteView(); view != "" {
 		paletteHeight = strings.Count(view, "\n") + 1
 	}
@@ -1623,6 +1677,8 @@ func (m *Model) editorPanel() ([]string, int) {
 	}
 	if m.picker != nil {
 		content = append(content, strings.Split(m.picker.view(m), "\n")...)
+	} else if view := m.shellCompletionView(); view != "" {
+		content = append(content, strings.Split(view, "\n")...)
 	} else if view := m.paletteView(); view != "" {
 		content = append(content, strings.Split(view, "\n")...)
 	}

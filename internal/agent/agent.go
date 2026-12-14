@@ -2,11 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"cappi/internal/ai"
 	"cappi/internal/compact"
@@ -754,6 +757,47 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 	}
 
 	return ai.Message{}, fmt.Errorf("reached max turns (%d)", a.maxTurns)
+}
+
+// ErrBusy 表示 agent 正在运行回合，不能并发修改历史。
+var ErrBusy = errors.New("agent is running")
+
+// AppendUserBash 把用户在输入框执行的 ! 命令记为一次 bash 工具调用，
+// 下一轮请求模型时就能看到命令和输出。
+func (a *Agent) AppendUserBash(command, output string, isError bool) error {
+	if !a.runMu.TryLock() {
+		return ErrBusy
+	}
+	defer a.runMu.Unlock()
+	args, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		return err
+	}
+	now := time.Now().UnixMilli()
+	call := ai.ToolCall{ID: "user-bash-" + uuid.NewString(), Name: "bash", Arguments: args}
+	callMsg := ai.Message{
+		Role:       ai.RoleAssistant,
+		Content:    []ai.Block{{Type: ai.BlockToolCall, ToolCall: &call}},
+		StopReason: ai.StopToolCalls,
+		Timestamp:  now,
+	}
+	resultMsg := ai.Message{
+		Role:       ai.RoleTool,
+		ToolCallID: call.ID,
+		ToolName:   "bash",
+		Content:    []ai.Block{{Type: ai.BlockText, Text: output}},
+		IsError:    isError,
+		Timestamp:  now,
+	}
+	if err := a.persist(callMsg); err != nil {
+		return err
+	}
+	if err := a.persist(resultMsg); err != nil {
+		return err
+	}
+	a.history = append(a.history, callMsg, resultMsg)
+	a.refreshContextTokens()
+	return nil
 }
 
 // recordInterrupt 把取消动作作为一条用户消息留在会话里，下一轮模型就能看到

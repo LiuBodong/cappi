@@ -90,6 +90,7 @@ func (m *Model) cmdNew(string) tea.Cmd {
 	m.historyBuf = ""
 	m.lastAssistant = ""
 	m.pendingImages = nil
+	m.shell.pending = nil
 	m.viewport.SetContent("")
 	m.rebuildHistory()
 	m.addNotice("new conversation")
@@ -592,6 +593,10 @@ func (m *Model) startForkSummary(entry, note string) tea.Cmd {
 func (m *Model) cmdCompact(note string) tea.Cmd {
 	if m.running {
 		m.addWarn("当前回合还在运行，按 Esc 中断")
+		return nil
+	}
+	if m.hasRunningShell() {
+		m.addWarn("shell 命令还在运行，请稍候")
 		return nil
 	}
 	m.status = "compacting"

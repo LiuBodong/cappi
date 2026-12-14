@@ -53,7 +53,7 @@ var actionDescriptions = map[Action]string{
 	ActionSend:           "发送消息（运行中排队为 steering）",
 	ActionNewline:        "输入换行",
 	ActionCancel:         "关闭面板 / 运行中中断",
-	ActionCompletion:     "补全命令",
+	ActionCompletion:     "补全命令或 shell 参数",
 	ActionHistoryPrev:    "上一条历史输入",
 	ActionHistoryNext:    "下一条历史输入",
 	ActionPageUp:         "向上滚动转写",
