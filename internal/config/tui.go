@@ -12,16 +12,17 @@ import (
 
 // TUIConfig 对应 ~/.cappi/tui.json，字段命名与 pi-open-tui 的 open-tui.json 对齐。
 type TUIConfig struct {
-	Header          bool           `json:"header"`
-	InlineFooter    bool           `json:"inlineFooter"`
-	CursorStyle     string         `json:"cursorStyle"`
-	HideThinking    bool           `json:"hideThinking"`
-	Icons           IconConfig     `json:"icons"`
-	FooterCwdFormat string         `json:"footerCwdFormat"`
-	FooterSegments  FooterSegments `json:"footerSegments"`
-	Telemetry       Telemetry      `json:"telemetry"`
-	ThinkingPeek    ThinkingPeek   `json:"thinkingPeek"`
-	ToolView        ToolView       `json:"toolView"`
+	Header            bool           `json:"header"`
+	InlineFooter      bool           `json:"inlineFooter"`
+	CursorStyle       string         `json:"cursorStyle"`
+	HideThinking      bool           `json:"hideThinking"`
+	Icons             IconConfig     `json:"icons"`
+	FooterCwdFormat   string         `json:"footerCwdFormat"`
+	FooterSegments    FooterSegments `json:"footerSegments"`
+	Telemetry         Telemetry      `json:"telemetry"`
+	ThinkingPeek      ThinkingPeek   `json:"thinkingPeek"`
+	ToolView          ToolView       `json:"toolView"`
+	ModelNameInPrompt bool           `json:"modelNameInPrompt"`
 }
 
 type IconConfig struct {
@@ -154,6 +155,7 @@ func LoadTUI(home string) (TUIConfig, []string) {
 	apply("telemetry", &cfg.Telemetry)
 	apply("thinkingPeek", &cfg.ThinkingPeek)
 	apply("toolView", &cfg.ToolView)
+	apply("modelNameInPrompt", &cfg.ModelNameInPrompt)
 
 	cfg.normalize()
 	return cfg, warnings

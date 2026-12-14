@@ -66,6 +66,7 @@ type ModelConfig struct {
 type Agent struct {
 	provider       ai.Provider
 	registry       *tools.Registry
+	systemMu       sync.RWMutex
 	system         string
 	maxTokens      int
 	maxTurns       int
@@ -264,13 +265,22 @@ func (a *Agent) UpdateTools(update func() (*tools.Registry, string, error)) erro
 	defer a.runMu.Unlock()
 	registry, system, err := update()
 	if err == nil {
-		a.registry, a.system = registry, system
+		a.registry = registry
+		a.SetSystemPrompt(system)
 	}
 	return err
 }
 
 func (a *Agent) SetSystemPrompt(system string) {
+	a.systemMu.Lock()
 	a.system = system
+	a.systemMu.Unlock()
+}
+
+func (a *Agent) SystemPrompt() string {
+	a.systemMu.RLock()
+	defer a.systemMu.RUnlock()
+	return a.system
 }
 
 func (a *Agent) SessionLabel() string {
@@ -659,7 +669,7 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 		a.emit(TurnStart{})
 
 		req := ai.Request{
-			System:          a.system,
+			System:          a.SystemPrompt(),
 			Messages:        a.history,
 			Tools:           a.registry.Declarations(),
 			MaxTokens:       a.maxTokens,

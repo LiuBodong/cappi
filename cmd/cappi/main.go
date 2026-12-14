@@ -119,6 +119,19 @@ func run() error {
 			registry := buildRegistry()
 			instructions, warnings := prompt.LoadAgents(cwd)
 			skills := prompt.LoadSkills(cwd)
+			modelPrompt := func(resolved config.ResolvedModel) *prompt.ModelInfo {
+				if !uiCfg.ModelNameInPrompt {
+					return nil
+				}
+				return &prompt.ModelInfo{
+					ID:       resolved.ModelID,
+					Name:     resolved.ModelName,
+					Provider: resolved.Provider,
+				}
+			}
+			buildPrompt := func(resolved config.ResolvedModel) string {
+				return prompt.Build(registry.Tools(), instructions, skills.Skills, modelPrompt(resolved))
+			}
 			tuiMode := isTTY(os.Stdin) && isTTY(os.Stdout) && !printMode && mode == "text"
 			var diagnostics []string
 			if servers != nil {
@@ -152,7 +165,7 @@ func run() error {
 					fmt.Fprintln(os.Stderr, "skills:", skill.Name, skill.Path)
 				}
 			}
-			ag := agent.New(provider, registry, prompt.Build(registry.Tools(), instructions, skills.Skills), model.MaxOutputTokens, cfg.MaxTurns)
+			ag := agent.New(provider, registry, buildPrompt(model), model.MaxOutputTokens, cfg.MaxTurns)
 			ag.ConfigureThinking(cfg.ThinkingLevel, model.ThinkingLevelMap)
 			ag.ConfigureQueue(cfg.SteeringMode, cfg.FollowUpMode)
 			ag.ConfigureCompaction(agent.Compaction{
@@ -242,6 +255,9 @@ func run() error {
 				}, cfg.ThinkingLevel); err != nil {
 					return tui.ModelInfo{}, err
 				}
+				model = resolved
+				// 模型切换后同步系统提示词里的 model 块，历史对话继续沿用同一份提示词。
+				ag.SetSystemPrompt(buildPrompt(resolved))
 				return tui.ModelInfo{
 					Label:          resolved.ModelID,
 					Provider:       resolved.Provider,
@@ -283,7 +299,7 @@ func run() error {
 						return nil, "", err
 					}
 					registry = buildRegistry()
-					return registry, prompt.Build(registry.Tools(), instructions, skills.Skills), nil
+					return registry, buildPrompt(model), nil
 				})
 			}
 			plainCfg := ui.Config{
@@ -362,6 +378,7 @@ func run() error {
 
 				nextUI, uiWarnings := config.LoadTUI(home)
 				result.UI = nextUI
+				uiCfg = nextUI
 				result.Warnings = append(result.Warnings, uiWarnings...)
 				nextKeymap, keyWarnings := tui.LoadKeymap(home)
 				result.Keymap = nextKeymap
@@ -392,7 +409,7 @@ func run() error {
 					} else {
 						registry = buildRegistry()
 					}
-					return registry, prompt.Build(registry.Tools(), instructions, skills.Skills), nil
+					return registry, buildPrompt(model), nil
 				})
 				if err != nil {
 					result.Warnings = append(result.Warnings, "tools: "+err.Error())
@@ -445,6 +462,10 @@ func run() error {
 				Reload:        reload,
 				MCP:           servers,
 				SetMCPEnabled: setMCPEnabled,
+				OnSettingsChange: func(next config.TUIConfig) {
+					uiCfg = next
+					ag.SetSystemPrompt(buildPrompt(model))
+				},
 			}
 
 			if printMode {

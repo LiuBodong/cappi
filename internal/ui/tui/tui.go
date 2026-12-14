@@ -82,6 +82,7 @@ type Config struct {
 	MCP                *mcp.Runtime
 	SetMCPEnabled      func(string, bool) error
 	Reload             func() ReloadResult
+	OnSettingsChange   func(config.TUIConfig)
 }
 
 type Model struct {

@@ -72,6 +72,7 @@ func (m *Model) settingPages() []settingPage {
 			fmt.Sscanf(v, "%d", &ui.ThinkingPeek.Lines)
 		}, "0", "1", "2"),
 		choiceRow("工具视图", "compact 紧凑两行 / native 卡片", func() string { return ui.ToolView.Mode }, func(v string) { ui.ToolView.Mode = v }, "compact", "native"),
+		boolRow("提示词包含模型名称", "在系统提示词中加入当前模型信息块", func() bool { return ui.ModelNameInPrompt }, func(v bool) { ui.ModelNameInPrompt = v }),
 	}}
 
 	appearance := settingPage{title: "外观", rows: []settingRow{
@@ -237,6 +238,9 @@ func (m *Model) saveSettings() {
 	}
 	if err := config.SaveTUI(m.cfg.Home, m.ui); err != nil {
 		m.addError("settings: " + err.Error())
+	}
+	if m.cfg.OnSettingsChange != nil {
+		m.cfg.OnSettingsChange(m.ui)
 	}
 }
 

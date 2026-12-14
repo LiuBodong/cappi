@@ -172,7 +172,7 @@ func TestBuildProjectContext(t *testing.T) {
 	text := Build(nil, []ProjectInstructions{{
 		Path:    "/x/AGENTS.md",
 		Content: "rule",
-	}}, nil)
+	}}, nil, nil)
 	for _, want := range []string{"<project_context>", "path=\"/x/AGENTS.md\"", "rule", "</project_context>"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q:\n%s", want, text)

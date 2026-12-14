@@ -56,11 +56,30 @@ func TestLoadTUITypeErrorFallsBack(t *testing.T) {
 	}
 }
 
+func TestLoadTUIModelNameInPrompt(t *testing.T) {
+	dir := t.TempDir()
+	if cfg, _ := LoadTUI(dir); cfg.ModelNameInPrompt {
+		t.Fatal("modelNameInPrompt should default to false")
+	}
+	data := `{"modelNameInPrompt": true}`
+	if err := os.WriteFile(filepath.Join(dir, "tui.json"), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, warnings := LoadTUI(dir)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	if !cfg.ModelNameInPrompt {
+		t.Fatal("modelNameInPrompt override lost")
+	}
+}
+
 func TestSaveTUIRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	cfg := DefaultTUIConfig()
 	cfg.InlineFooter = true
 	cfg.ToolView.Mode = "native"
+	cfg.ModelNameInPrompt = true
 	if err := SaveTUI(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +87,7 @@ func TestSaveTUIRoundTrip(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Fatalf("warnings = %v", warnings)
 	}
-	if !got.InlineFooter || got.ToolView.Mode != "native" {
+	if !got.InlineFooter || got.ToolView.Mode != "native" || !got.ModelNameInPrompt {
 		t.Fatalf("round trip = %+v", got)
 	}
 }

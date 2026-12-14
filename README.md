@@ -163,6 +163,7 @@ MCP 服务可以给模型提供额外的工具和资源。cappi 支持通过 std
 {
   "inlineFooter": false,
   "hideThinking": false,
+  "modelNameInPrompt": false,
   "icons": { "mode": "auto" },
   "footerCwdFormat": "auto",
   "thinkingPeek": { "lines": 1 },
