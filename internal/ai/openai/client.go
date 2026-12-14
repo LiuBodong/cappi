@@ -83,6 +83,7 @@ func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta
 	defer stream.Close()
 
 	var text, thinking strings.Builder
+	thinkingField := ""
 	calls := map[int64]*toolCallAcc{}
 	stopReason := ""
 	var usage ai.Usage
@@ -114,6 +115,9 @@ func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta
 					}
 					var s string
 					if json.Unmarshal([]byte(f.Raw()), &s) == nil && s != "" {
+						if thinkingField == "" {
+							thinkingField = key
+						}
 						thinking.WriteString(s)
 						emit(ai.Delta{Kind: ai.DeltaThinking, Text: s})
 						break
@@ -162,7 +166,7 @@ func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta
 		Timestamp:  time.Now().UnixMilli(),
 	}
 	if thinking.Len() > 0 {
-		msg.Content = append(msg.Content, ai.Block{Type: ai.BlockThinking, Text: thinking.String()})
+		msg.Content = append(msg.Content, ai.Block{Type: ai.BlockThinking, Text: thinking.String(), Signature: thinkingField})
 	}
 	if text.Len() > 0 {
 		msg.Content = append(msg.Content, ai.Block{Type: ai.BlockText, Text: text.String()})

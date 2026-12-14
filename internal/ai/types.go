@@ -29,6 +29,9 @@ type Block struct {
 	Text     string    `json:"text,omitempty"`
 	ToolCall *ToolCall `json:"tool_call,omitempty"`
 	Image    *Image    `json:"image,omitempty"`
+	// Signature 记录 thinking 块来自服务端返回的哪个字段（reasoning_content 或 reasoning），
+	// 回传历史时必须用原字段名写回。
+	Signature string `json:"signature,omitempty"`
 }
 
 // Image 是 base64 编码的图片内容，不带 data: 前缀。

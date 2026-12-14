@@ -66,14 +66,18 @@ func TestChatStreamsTextReasoningAndUsage(t *testing.T) {
 		t.Fatalf("usage = %+v", msg.Usage)
 	}
 
-	var thinking string
+	var thinking, signature string
 	for _, block := range msg.Content {
 		if block.Type == ai.BlockThinking {
 			thinking = block.Text
+			signature = block.Signature
 		}
 	}
 	if thinking != "想再" {
 		t.Fatalf("thinking = %q", thinking)
+	}
+	if signature != "reasoning_content" {
+		t.Fatalf("signature = %q", signature)
 	}
 
 	var textDeltas int
@@ -84,6 +88,96 @@ func TestChatStreamsTextReasoningAndUsage(t *testing.T) {
 	}
 	if textDeltas != 2 {
 		t.Fatalf("text deltas = %d", textDeltas)
+	}
+}
+
+func TestChatReplaysReasoningContent(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client := New(Config{
+		APIKey:         "test",
+		BaseURL:        srv.URL + "/v1",
+		Model:          "test-model",
+		MaxTokens:      128,
+		MaxTokensField: "max_completion_tokens",
+	})
+	_, err := client.Chat(context.Background(), ai.Request{
+		Messages: []ai.Message{
+			ai.UserMessage("hi"),
+			// 带文本回答的思考轮次，工具调用之外的普通回传。
+			{
+				Role: ai.RoleAssistant,
+				Content: []ai.Block{
+					{Type: ai.BlockThinking, Text: "先想一想", Signature: "reasoning_content"},
+					{Type: ai.BlockText, Text: "答案"},
+				},
+			},
+			ai.UserMessage("read it"),
+			// 工具调用轮次，必须同时回传思维链。
+			{
+				Role:       ai.RoleAssistant,
+				StopReason: ai.StopToolCalls,
+				Content: []ai.Block{
+					{Type: ai.BlockThinking, Text: "要读文件", Signature: "reasoning"},
+					{Type: ai.BlockToolCall, ToolCall: &ai.ToolCall{ID: "call_1", Name: "read", Arguments: json.RawMessage(`{"path":"a"}`)}},
+				},
+			},
+			{
+				Role:       ai.RoleTool,
+				ToolCallID: "call_1",
+				ToolName:   "read",
+				Content:    []ai.Block{{Type: ai.BlockText, Text: "data"}},
+			},
+			// 空思维链和未知签名的块都不回传。
+			{
+				Role: ai.RoleAssistant,
+				Content: []ai.Block{
+					{Type: ai.BlockThinking, Text: "  ", Signature: "reasoning_content"},
+					{Type: ai.BlockThinking, Text: "坏签名", Signature: "not_a_field"},
+					{Type: ai.BlockText, Text: "ok"},
+				},
+			},
+		},
+		Tools: []ai.ToolDeclaration{{
+			Name:       "read",
+			Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
+		}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, _ := body["messages"].([]any)
+	if len(msgs) != 6 {
+		t.Fatalf("messages = %v", body["messages"])
+	}
+	first, _ := msgs[1].(map[string]any)
+	if first["reasoning_content"] != "先想一想" || first["content"] != "答案" {
+		t.Fatalf("first assistant = %v", first)
+	}
+	second, _ := msgs[3].(map[string]any)
+	if second["reasoning"] != "要读文件" {
+		t.Fatalf("second assistant = %v", second)
+	}
+	if _, ok := second["reasoning_content"]; ok {
+		t.Fatalf("reasoning_content should follow the original field name: %v", second)
+	}
+	if calls, _ := second["tool_calls"].([]any); len(calls) != 1 {
+		t.Fatalf("tool_calls = %v", second["tool_calls"])
+	}
+	third, _ := msgs[5].(map[string]any)
+	for _, key := range []string{"reasoning_content", "reasoning"} {
+		if _, ok := third[key]; ok {
+			t.Fatalf("empty thinking should not be replayed: %v", third)
+		}
 	}
 }
 

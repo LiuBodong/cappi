@@ -3,6 +3,7 @@ package openai
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	oai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared"
@@ -61,8 +62,17 @@ func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnio
 
 func assistantMessage(m ai.Message, nonNullContent bool) oai.ChatCompletionMessageParamUnion {
 	calls := m.ToolCalls()
+	reasoningField, reasoningText := reasoningReplay(m)
 	if len(calls) == 0 {
-		return oai.AssistantMessage(m.Text())
+		if reasoningField == "" {
+			return oai.AssistantMessage(m.Text())
+		}
+		param := oai.ChatCompletionAssistantMessageParam{}
+		if text := m.Text(); text != "" {
+			param.Content = oai.ChatCompletionAssistantMessageParamContentUnion{OfString: oai.String(text)}
+		}
+		param.SetExtraFields(map[string]any{reasoningField: reasoningText})
+		return oai.ChatCompletionMessageParamUnion{OfAssistant: &param}
 	}
 
 	param := oai.ChatCompletionAssistantMessageParam{
@@ -70,6 +80,9 @@ func assistantMessage(m ai.Message, nonNullContent bool) oai.ChatCompletionMessa
 	}
 	if text := m.Text(); text != "" || nonNullContent {
 		param.Content = oai.ChatCompletionAssistantMessageParamContentUnion{OfString: oai.String(text)}
+	}
+	if reasoningField != "" {
+		param.SetExtraFields(map[string]any{reasoningField: reasoningText})
 	}
 	for _, call := range calls {
 		param.ToolCalls = append(param.ToolCalls, oai.ChatCompletionMessageToolCallUnionParam{
@@ -83,6 +96,37 @@ func assistantMessage(m ai.Message, nonNullContent bool) oai.ChatCompletionMessa
 		})
 	}
 	return oai.ChatCompletionMessageParamUnion{OfAssistant: &param}
+}
+
+// reasoningReplay 汇总 thinking 块，返回服务端原先使用的字段名和拼接后的思维链文本。
+// 带 tools 的请求中 DeepSeek 要求历史 reasoning_content 必须回传，遗漏会报 400。
+func reasoningReplay(m ai.Message) (string, string) {
+	field := ""
+	var text strings.Builder
+	for _, block := range m.Content {
+		if block.Type != ai.BlockThinking || strings.TrimSpace(block.Text) == "" {
+			continue
+		}
+		if field == "" && isReasoningField(block.Signature) {
+			field = block.Signature
+		}
+		if text.Len() > 0 {
+			text.WriteString("\n")
+		}
+		text.WriteString(block.Text)
+	}
+	if field == "" {
+		return "", ""
+	}
+	return field, text.String()
+}
+
+func isReasoningField(name string) bool {
+	switch name {
+	case "reasoning_content", "reasoning":
+		return true
+	}
+	return false
 }
 
 func toolMessage(m ai.Message, withName bool) oai.ChatCompletionMessageParamUnion {
