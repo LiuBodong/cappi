@@ -248,6 +248,20 @@ func newModel(cfg Config) *Model {
 func (m *Model) applyEditorTheme() {
 	m.editor.Prompt = m.theme.Accent.Render("› ")
 	styles := textarea.DefaultStyles(m.theme.Dark)
+	// 默认样式会给光标行铺一层整行背景（深色 0 / 浅色 255），
+	// 在终端里看起来就是一个黑灰色输入框，这里清掉并改用主题前景色。
+	styles.Focused.CursorLine = lipgloss.NewStyle()
+	styles.Blurred.CursorLine = lipgloss.NewStyle()
+	styles.Focused.Text = m.theme.Text
+	styles.Focused.Prompt = m.theme.Accent
+	styles.Focused.Placeholder = m.theme.Dim
+	styles.Focused.EndOfBuffer = lipgloss.NewStyle()
+	styles.Blurred.Text = m.theme.Muted
+	styles.Blurred.EndOfBuffer = lipgloss.NewStyle()
+	styles.Cursor.Color = lipgloss.Color("#d8d9e0")
+	if !m.theme.Dark {
+		styles.Cursor.Color = lipgloss.Color("#2b2d33")
+	}
 	styles.Cursor.Shape = cursorShape(m.ui.CursorStyle)
 	m.editor.SetStyles(styles)
 	m.editor.SetWidth(m.contentWidth())
