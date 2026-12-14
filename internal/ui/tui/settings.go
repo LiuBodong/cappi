@@ -72,6 +72,7 @@ func (m *Model) settingPages() []settingPage {
 			fmt.Sscanf(v, "%d", &ui.ThinkingPeek.Lines)
 		}, "0", "1", "2"),
 		choiceRow("工具视图", "compact 紧凑两行 / native 卡片", func() string { return ui.ToolView.Mode }, func(v string) { ui.ToolView.Mode = v }, "compact", "native"),
+		boolRow("渲染公式", "LaTeX 排成 Unicode，关闭后显示源码", func() bool { return ui.RenderMath }, func(v bool) { ui.RenderMath = v }),
 	}}
 
 	appearance := settingPage{title: "外观", rows: []settingRow{

@@ -30,13 +30,7 @@ func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnio
 			OfText: &oai.ChatCompletionContentPartTextParam{Text: "[Image from the tool result above]"},
 		})
 		for _, img := range pendingImages {
-			parts = append(parts, oai.ChatCompletionContentPartUnionParam{
-				OfImageURL: &oai.ChatCompletionContentPartImageParam{
-					ImageURL: oai.ChatCompletionContentPartImageImageURLParam{
-						URL: "data:" + img.MIMEType + ";base64," + img.Data,
-					},
-				},
-			})
+			parts = append(parts, imagePart(img))
 		}
 		msgs = append(msgs, oai.UserMessage(parts))
 		pendingImages = nil
@@ -48,7 +42,7 @@ func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnio
 		}
 		switch m.Role {
 		case ai.RoleUser:
-			msgs = append(msgs, oai.UserMessage(m.Text()))
+			msgs = append(msgs, userMessage(m))
 		case ai.RoleAssistant:
 			msgs = append(msgs, assistantMessage(m, cfg.NonNullAssistantContent))
 		case ai.RoleTool:
@@ -58,6 +52,34 @@ func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnio
 	}
 	flushImages()
 	return msgs
+}
+
+// userMessage 把用户消息里的图片块转成 image_url 片段，纯图片消息只保留图片。
+func userMessage(m ai.Message) oai.ChatCompletionMessageParamUnion {
+	images := m.Images()
+	if len(images) == 0 {
+		return oai.UserMessage(m.Text())
+	}
+	parts := make([]oai.ChatCompletionContentPartUnionParam, 0, len(images)+1)
+	if text := m.Text(); text != "" {
+		parts = append(parts, oai.ChatCompletionContentPartUnionParam{
+			OfText: &oai.ChatCompletionContentPartTextParam{Text: text},
+		})
+	}
+	for _, img := range images {
+		parts = append(parts, imagePart(img))
+	}
+	return oai.UserMessage(parts)
+}
+
+func imagePart(img ai.Image) oai.ChatCompletionContentPartUnionParam {
+	return oai.ChatCompletionContentPartUnionParam{
+		OfImageURL: &oai.ChatCompletionContentPartImageParam{
+			ImageURL: oai.ChatCompletionContentPartImageImageURLParam{
+				URL: "data:" + img.MIMEType + ";base64," + img.Data,
+			},
+		},
+	}
 }
 
 func assistantMessage(m ai.Message, nonNullContent bool) oai.ChatCompletionMessageParamUnion {

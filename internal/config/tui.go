@@ -16,6 +16,7 @@ type TUIConfig struct {
 	InlineFooter    bool           `json:"inlineFooter"`
 	CursorStyle     string         `json:"cursorStyle"`
 	HideThinking    bool           `json:"hideThinking"`
+	RenderMath      bool           `json:"renderMath"`
 	Icons           IconConfig     `json:"icons"`
 	FooterCwdFormat string         `json:"footerCwdFormat"`
 	FooterSegments  FooterSegments `json:"footerSegments"`
@@ -73,6 +74,7 @@ func DefaultTUIConfig() TUIConfig {
 		InlineFooter:    false,
 		CursorStyle:     "block",
 		HideThinking:    false,
+		RenderMath:      true,
 		Icons:           IconConfig{Mode: "auto"},
 		FooterCwdFormat: "auto",
 		FooterSegments: FooterSegments{
@@ -148,6 +150,7 @@ func LoadTUI(home string) (TUIConfig, []string) {
 	apply("inlineFooter", &cfg.InlineFooter)
 	apply("cursorStyle", &cfg.CursorStyle)
 	apply("hideThinking", &cfg.HideThinking)
+	apply("renderMath", &cfg.RenderMath)
 	apply("icons", &cfg.Icons)
 	apply("footerCwdFormat", &cfg.FooterCwdFormat)
 	apply("footerSegments", &cfg.FooterSegments)

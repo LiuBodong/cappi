@@ -124,6 +124,65 @@ func TestRenderMarkdownFallback(t *testing.T) {
 	}
 }
 
+func TestMarkdownKeepsTildes(t *testing.T) {
+	in := "4. 3.8 输出更长：平均约 ~~10201060 token（3.6 为 877995）~~，范围 3~5 与 10~20，行内 `x~y`"
+	out := renderMarkdown(in, 200, true, false).text
+	if strings.Contains(out, ";9m") {
+		t.Fatalf("正文里不应出现删除线：\n%q", out)
+	}
+	plain := stripANSI(out)
+	for _, want := range []string{"~~10201060 token（3.6 为 877995）~~", "3~5", "10~20", "x~y"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("缺少 %q：\n%s", want, plain)
+		}
+	}
+}
+
+func TestMarkdownRendersLatex(t *testing.T) {
+	inline := stripANSI(renderMarkdown("加速度 $a=\\frac{F}{m}$ 与 $x_i^2$", 80, true, false).text)
+	if strings.Contains(inline, "$") || !strings.Contains(inline, "F/m") || !strings.Contains(inline, "xᵢ²") {
+		t.Fatalf("行内公式未按 Unicode 排版：\n%s", inline)
+	}
+
+	display := stripANSI(renderMarkdown("$$\n\\frac{1}{3}\n$$", 60, true, false).text)
+	if strings.Contains(display, "$") || !strings.Contains(display, "─") {
+		t.Fatalf("独立公式未按分式展开：\n%s", display)
+	}
+
+	fence := "\x60\x60\x60bash\necho $HOME $((1+2))\n\x60\x60\x60"
+	code := stripANSI(renderMarkdown(fence, 60, true, false).text)
+	if !strings.Contains(code, "echo $HOME $((1+2))") {
+		t.Fatalf("代码块里的 $ 被改写：\n%s", code)
+	}
+
+	cur := stripANSI(renderMarkdown("行内 \x60$x$\x60 保持原样", 60, true, false).text)
+	if !strings.Contains(cur, "$x$") {
+		t.Fatalf("行内代码里的 $ 被改写：\n%s", cur)
+	}
+
+	bad := stripANSI(renderMarkdown("$\\frac{a}{b}", 60, true, false).text)
+	if !strings.Contains(bad, "frac") {
+		t.Fatalf("不完整公式应原样保留：\n%s", bad)
+	}
+
+	price := stripANSI(renderMarkdown("价格 $5 和 $10 的区间", 60, true, false).text)
+	if !strings.Contains(price, "$5") || !strings.Contains(price, "$10") {
+		t.Fatalf("货币符号被当成公式：\n%s", price)
+	}
+}
+
+func TestMarkdownMathToggle(t *testing.T) {
+	const in = "公式 $$a=\\frac{F}{m}$$ 与 $x_i^2$"
+	on := stripANSI(renderMarkdownWith(in, 60, true, false, true).text)
+	if strings.Contains(on, "$$") || !strings.Contains(on, "─") {
+		t.Fatalf("开启时公式应排版：\n%s", on)
+	}
+	off := stripANSI(renderMarkdownWith(in, 60, true, false, false).text)
+	if !strings.Contains(off, "$$a=\\frac{F}{m}$$") || !strings.Contains(off, "$x_i^2$") {
+		t.Fatalf("关闭时应保留源码：\n%s", off)
+	}
+}
+
 func TestMarkdownHeadingsDropMarkers(t *testing.T) {
 	for _, dark := range []bool{true, false} {
 		out := renderMarkdown("# H1\n\n## H2\n\n### H3\n\n#### H4\n", 60, dark, false).text

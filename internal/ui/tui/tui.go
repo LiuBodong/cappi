@@ -562,7 +562,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				m.editor.Reset()
-				cmd := m.submitDisplay("", m.imageDisplay(), "")
+				cmd := m.submitDisplay("", "", "")
 				m.layout()
 				return m, cmd
 			}
@@ -737,6 +737,7 @@ func (m *Model) submitDisplay(text, display, skill string) tea.Cmd {
 	}
 	m.selection = selectionState{}
 	m.finishCurrent()
+	display = m.userDisplay(display)
 	m.addFinal(&block{kind: blockUser, text: display, skill: skill})
 	m.history = append(m.history, display)
 	if len(m.history) > 100 {
@@ -795,11 +796,19 @@ func (m *Model) toolRunning() bool {
 	return false
 }
 
-func (m *Model) imageDisplay() string {
-	if len(m.pendingImages) == 1 {
-		return "（图片）"
+func imageLabel(count int) string {
+	if count == 1 {
+		return "图片"
 	}
-	return fmt.Sprintf("（%d 张图片）", len(m.pendingImages))
+	return fmt.Sprintf("%d 张图片", count)
+}
+
+// userDisplay 在气泡开头标出图片，格式是 <图片>文字。
+func (m *Model) userDisplay(text string) string {
+	if len(m.pendingImages) == 0 {
+		return text
+	}
+	return "<" + imageLabel(len(m.pendingImages)) + ">" + text
 }
 
 // outgoingMessage 合并 @图片路径 与剪贴板图片，发送后清空待发送列表。
@@ -997,6 +1006,9 @@ func (m *Model) handleAgentEvent(event agent.Event) tea.Cmd {
 		m.queue = e.State
 	case agent.UserPrompt:
 		text := strings.TrimSpace(e.Message.Text())
+		if text == "" && len(e.Message.Images()) > 0 {
+			text = "<" + imageLabel(len(e.Message.Images())) + ">"
+		}
 		if text != "" {
 			m.finishCurrent()
 			m.addFinal(&block{kind: blockUser, text: text})
@@ -1185,7 +1197,7 @@ func (m *Model) finishCurrent() {
 	b.final = true
 	if b.kind == blockAssistant {
 		width := m.contentWidth()
-		rendered := renderMarkdown(b.text, width, m.theme.Dark, true)
+		rendered := renderMarkdownWith(b.text, width, m.theme.Dark, true, m.ui.RenderMath)
 		b.rendered = rendered.text
 		b.copies = rendered.copies
 		b.renderedWidth = width
@@ -1240,7 +1252,7 @@ func (m *Model) addFinal(b *block) {
 	b.final = true
 	if b.kind == blockAssistant && b.rendered == "" {
 		width := m.contentWidth()
-		rendered := renderMarkdown(b.text, width, m.theme.Dark, true)
+		rendered := renderMarkdownWith(b.text, width, m.theme.Dark, true, m.ui.RenderMath)
 		b.rendered = rendered.text
 		b.copies = rendered.copies
 		b.renderedWidth = width
@@ -1466,7 +1478,7 @@ func (m *Model) rerenderAssistant() {
 	for _, b := range m.blocks {
 		if b.kind == blockAssistant && b.final {
 			width := m.contentWidth()
-			rendered := renderMarkdown(b.text, width, m.theme.Dark, true)
+			rendered := renderMarkdownWith(b.text, width, m.theme.Dark, true, m.ui.RenderMath)
 			b.rendered = rendered.text
 			b.copies = rendered.copies
 			b.renderedWidth = width
