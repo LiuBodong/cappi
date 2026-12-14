@@ -16,7 +16,7 @@ type diffLine struct {
 }
 
 // diffPreviewMaxLines 是紧凑模式下 diff 预览的行数上限。
-const diffPreviewMaxLines = 16
+const diffPreviewMaxLines = 8
 
 // diffPreviewLines 解析 edit/write 调用的参数并生成逐行 diff。
 func diffPreviewLines(b *block) ([]diffLine, string) {
@@ -69,7 +69,7 @@ func (m *Model) renderDiffPreview(b *block, width int) string {
 	if m.expanded || b.expanded {
 		limit = 200
 	}
-	var out strings.Builder
+	var out []string
 	shown := 0
 	for _, line := range lines {
 		if shown >= limit {
@@ -89,15 +89,13 @@ func (m *Model) renderDiffPreview(b *block, width int) string {
 		if line.kind == '+' && path != "" {
 			text = highlightCode(text, path, m.theme.Dark)
 		}
-		out.WriteString("\n")
-		out.WriteString(style.Render(prefix) + text)
+		out = append(out, style.Render(prefix)+text)
 		shown++
 	}
 	if len(lines) > shown {
-		out.WriteString("\n")
-		out.WriteString(m.theme.Dim.Render(fmt.Sprintf("    … %d more diff lines · 点击或 ctrl+o 可展开", len(lines)-shown)))
+		out = append(out, m.theme.Dim.Render(fmt.Sprintf("    … %d more diff lines · 点击或 ctrl+o 可展开", len(lines)-shown)))
 	}
-	return out.String()
+	return strings.Join(out, "\n")
 }
 
 func splitContentLines(text string) []string {
@@ -164,11 +162,8 @@ func diffLines(oldText, newText string) []diffLine {
 	return compactDiff(out)
 }
 
-// compactDiff 折叠连续未修改行，只保留变更附近的内容。
+// compactDiff 折叠未修改行，只保留变更附近的内容。
 func compactDiff(lines []diffLine) []diffLine {
-	if len(lines) <= 24 {
-		return lines
-	}
 	var out []diffLine
 	for i, line := range lines {
 		if line.kind != ' ' {
@@ -196,5 +191,6 @@ func highlightCode(line, path string, dark bool) string {
 	if err := quick.Highlight(&buf, line+"\n", lexer.Config().Name, "terminal16m", style); err != nil {
 		return line
 	}
-	return strings.TrimRight(buf.String(), "\n")
+	// chroma 把换行夹在 ANSI 序列中间，TrimRight 去不掉，留着会在每行后面多出空行。
+	return strings.ReplaceAll(buf.String(), "\n", "")
 }
