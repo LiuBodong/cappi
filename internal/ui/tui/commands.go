@@ -695,6 +695,7 @@ func (m *Model) applyReload(result ReloadResult) {
 	m.ui = result.UI
 	m.hideThinking = result.UI.HideThinking
 	m.glyphs = resolveGlyphs(result.UI.Icons.Mode)
+	m.invalidateThinkingRenders()
 	m.applyEditorTheme()
 	m.layout()
 	m.paletteIndex = 0

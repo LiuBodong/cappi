@@ -15,12 +15,16 @@ type diffLine struct {
 	text string
 }
 
-func (m *Model) renderDiffPreview(b *block, width int) string {
+// diffPreviewMaxLines 是紧凑模式下 diff 预览的行数上限。
+const diffPreviewMaxLines = 16
+
+// diffPreviewLines 解析 edit/write 调用的参数并生成逐行 diff。
+func diffPreviewLines(b *block) ([]diffLine, string) {
 	if b.toolName != "edit" && b.toolName != "write" {
-		return ""
+		return nil, ""
 	}
 	if len(b.toolRaw) == 0 {
-		return ""
+		return nil, ""
 	}
 	var path string
 	var lines []diffLine
@@ -30,7 +34,7 @@ func (m *Model) renderDiffPreview(b *block, width int) string {
 			Content string `json:"content"`
 		}
 		if json.Unmarshal(b.toolRaw, &args) != nil {
-			return ""
+			return nil, ""
 		}
 		path = args.Path
 		for _, line := range splitContentLines(args.Content) {
@@ -45,18 +49,23 @@ func (m *Model) renderDiffPreview(b *block, width int) string {
 			} `json:"edits"`
 		}
 		if json.Unmarshal(b.toolRaw, &args) != nil {
-			return ""
+			return nil, ""
 		}
 		path = args.Path
 		for _, edit := range args.Edits {
 			lines = append(lines, diffLines(edit.OldText, edit.NewText)...)
 		}
 	}
+	return lines, path
+}
+
+func (m *Model) renderDiffPreview(b *block, width int) string {
+	lines, path := diffPreviewLines(b)
 	if len(lines) == 0 {
 		return ""
 	}
 
-	limit := 16
+	limit := diffPreviewMaxLines
 	if m.expanded || b.expanded {
 		limit = 200
 	}
@@ -86,7 +95,7 @@ func (m *Model) renderDiffPreview(b *block, width int) string {
 	}
 	if len(lines) > shown {
 		out.WriteString("\n")
-		out.WriteString(m.theme.Dim.Render(fmt.Sprintf("    … %d more diff lines (ctrl+o to expand)", len(lines)-shown)))
+		out.WriteString(m.theme.Dim.Render(fmt.Sprintf("    … %d more diff lines · 点击或 ctrl+o 可展开", len(lines)-shown)))
 	}
 	return out.String()
 }

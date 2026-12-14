@@ -50,7 +50,7 @@ func TestRenderToolPreviewAndExpand(t *testing.T) {
 	if strings.Contains(plain, "line6") {
 		t.Fatalf("preview should hide line6:\n%s", plain)
 	}
-	if !strings.Contains(plain, "more lines") {
+	if !strings.Contains(plain, "more lines") || !strings.Contains(plain, "ctrl+o") {
 		t.Fatalf("missing expand hint:\n%s", plain)
 	}
 

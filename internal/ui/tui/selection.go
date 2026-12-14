@@ -460,7 +460,8 @@ func (m *Model) decorateSelection(lines []string) []string {
 	return out
 }
 
-// toggleBlockAt 在单击（而不是拖选）时切换工具块或思考块的展开状态。
+// toggleBlockAt 在单击（而不是拖选）时切换工具块或思考块的展开状态；
+// 没有可折叠内容的短块不响应。
 func (m *Model) toggleBlockAt(y int) {
 	r := m.rangeAtRow(y)
 	if r == nil || r.block == nil {
@@ -469,8 +470,14 @@ func (m *Model) toggleBlockAt(y int) {
 	b := r.block
 	switch r.kind {
 	case blockTool:
+		if !m.toolFoldable(b) {
+			return
+		}
 		b.expanded = !b.expanded
 	case blockThinking:
+		if !m.thinkingFoldable(b) {
+			return
+		}
 		if m.thinkingExpanded(b) {
 			b.thinking = thinkingClosed
 		} else {
@@ -485,7 +492,16 @@ func (m *Model) toggleBlockAt(y int) {
 // toggleRowAt 判断屏幕行是否落在单击会切换展开状态的块内。
 func (m *Model) toggleRowAt(y int) bool {
 	r := m.rangeAtRow(y)
-	return r != nil && (r.kind == blockTool || r.kind == blockThinking)
+	if r == nil || r.block == nil {
+		return false
+	}
+	switch r.kind {
+	case blockTool:
+		return m.toolFoldable(r.block)
+	case blockThinking:
+		return m.thinkingFoldable(r.block)
+	}
+	return false
 }
 
 func (m *Model) rangeAtRow(y int) *blockRange {

@@ -57,7 +57,7 @@ func TestToolClickHitAreaMatchesRendering(t *testing.T) {
 		toolName:   "bash",
 		toolArgs:   "ls",
 		toolDone:   true,
-		toolOutput: "line1",
+		toolOutput: "line1\nline2\nline3\nline4\nline5\nline6",
 		toolDur:    time.Millisecond,
 	}
 	m.addFinal(tool)

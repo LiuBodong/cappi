@@ -142,8 +142,17 @@ func (m *Model) renderBlock(b *block) string {
 	return b.text
 }
 
-// thinkingExpanded 决定思考块是否显示完整内容：单击切换会覆盖全局 hideThinking。
+// thinkingFoldable 判断折叠后能否省出空间：至少要有一行藏在预览和提示行之后。
+func (m *Model) thinkingFoldable(b *block) bool {
+	return len(nonEmptyLines(b.text)) > m.ui.ThinkingPeek.Lines+1
+}
+
+// thinkingExpanded 决定思考块是否显示完整内容：单击切换会覆盖全局 hideThinking，
+// 内容太短、折叠没有意义的块始终展开。
 func (m *Model) thinkingExpanded(b *block) bool {
+	if !m.thinkingFoldable(b) {
+		return true
+	}
 	switch b.thinking {
 	case thinkingOpen:
 		return true
@@ -151,6 +160,39 @@ func (m *Model) thinkingExpanded(b *block) bool {
 		return false
 	}
 	return !m.hideThinking
+}
+
+// toolFoldable 判断折叠时是否有被藏起来的输出行。
+func (m *Model) toolFoldable(b *block) bool {
+	if b.expanded {
+		return true
+	}
+	native := m.ui.ToolView.Mode == "native" || slicesContains(m.ui.ToolView.Exclude, b.toolName)
+	if lines, _ := diffPreviewLines(b); len(lines) > 0 {
+		limit := diffPreviewMaxLines
+		if native {
+			limit = toolPreviewLines + 2
+		}
+		return len(lines) > limit
+	}
+	output := strings.TrimRight(b.toolOutput, "\n")
+	if output == "" {
+		return false
+	}
+	limit := toolPreviewLines
+	if native {
+		limit = toolPreviewLines + 2
+	}
+	return strings.Count(output, "\n")+1 > limit
+}
+
+// invalidateThinkingRenders 清掉思考块的渲染缓存（标记图标、预览行数等设置变化时）。
+func (m *Model) invalidateThinkingRenders() {
+	for _, b := range m.blocks {
+		if b.kind == blockThinking {
+			b.rendered = ""
+		}
+	}
 }
 
 // blinkOn 每 500ms 翻转一次，给运行中的块做闪烁标记。
@@ -196,14 +238,11 @@ func (m *Model) renderThinking(b *block) string {
 		}
 		return out.String()
 	}
-	peekLines := m.ui.ThinkingPeek.Lines
-	if peekLines <= 0 {
-		return out.String()
-	}
 	lines := nonEmptyLines(b.text)
 	if len(lines) == 0 {
 		return out.String()
 	}
+	peekLines := m.ui.ThinkingPeek.Lines
 	start := len(lines) - peekLines
 	if start < 0 {
 		start = 0
@@ -213,6 +252,8 @@ func (m *Model) renderThinking(b *block) string {
 		out.WriteString("\n  ")
 		out.WriteString(m.theme.Dim.Render(truncate(line, width)))
 	}
+	out.WriteString("\n  ")
+	out.WriteString(m.theme.Dim.Render("… 已折叠，点击或 ctrl+t 可展开"))
 	return out.String()
 }
 
@@ -303,7 +344,7 @@ func (m *Model) renderTool(b *block, width int) string {
 	}
 	if limit < len(lines) {
 		out.WriteString("\n")
-		out.WriteString(m.theme.Dim.Render(fmt.Sprintf("    … %d more lines (ctrl+o to expand)", len(lines)-limit)))
+		out.WriteString(m.theme.Dim.Render(fmt.Sprintf("    … %d more lines · 点击或 ctrl+o 可展开", len(lines)-limit)))
 	}
 	return out.String()
 }
@@ -351,7 +392,7 @@ func (m *Model) renderToolNative(b *block, width int) string {
 	} else if output := strings.TrimRight(b.toolOutput, "\n"); output != "" {
 		for i, line := range strings.Split(output, "\n") {
 			if i >= limit {
-				lines = append(lines, m.theme.Dim.Render(fmt.Sprintf("… %d more lines", len(strings.Split(output, "\n"))-limit)))
+				lines = append(lines, m.theme.Dim.Render(fmt.Sprintf("… %d more lines · 点击或 ctrl+o 可展开", len(strings.Split(output, "\n"))-limit)))
 				break
 			}
 			lines = append(lines, m.theme.Dim.Render(truncate(line, max(8, width-8))))

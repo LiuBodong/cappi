@@ -633,6 +633,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.cycleThinking()
 		case ActionThinkingToggle:
 			m.hideThinking = !m.hideThinking
+			// 与设置面板保持同步，下次保存任何设置时按当前状态写盘。
+			m.ui.HideThinking = m.hideThinking
 			m.rebuildHistory()
 			return m, nil
 		case ActionExternalEditor:
@@ -1600,11 +1602,14 @@ func (m *Model) editorPanel() ([]string, int) {
 	editorLine := len(content)
 	content = append(content, strings.Split(m.editor.View(), "\n")...)
 	title := ""
-	hint := "enter 发送 · ctrl+j 换行 · / 命令 · esc 中断"
+	hint := "enter 发送 · ctrl+j 换行 · ctrl+o 工具展开/收起 · ctrl+t 思考展开/收起 · / 命令 · esc 中断"
 	if m.running {
-		hint = "enter 排队 steering · alt+enter follow-up · esc 中断"
+		hint = "enter 排队 steering · alt+enter follow-up · ctrl+o 工具 · ctrl+t 思考 · esc 中断"
 	}
-	if width-4 < 48 {
+	if lipgloss.Width(hint) > width-6 {
+		hint = "enter 发送 · ctrl+o 工具 · ctrl+t 思考 · / 命令"
+	}
+	if lipgloss.Width(hint) > width-6 {
 		hint = "enter 发送 · / 命令"
 	}
 	if width-4 < 28 {

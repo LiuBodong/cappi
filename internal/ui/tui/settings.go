@@ -227,6 +227,9 @@ func (m *Model) handleSettingsKey(msg tea.KeyPressMsg) tea.Cmd {
 
 func (m *Model) saveSettings() {
 	m.glyphs = resolveGlyphs(m.ui.Icons.Mode)
+	m.hideThinking = m.ui.HideThinking
+	// 思考块的渲染结果里带标记图标和预览行数，设置变了要丢掉缓存。
+	m.invalidateThinkingRenders()
 	m.rerenderAssistant()
 	m.layout()
 	if m.cfg.Home == "" {
