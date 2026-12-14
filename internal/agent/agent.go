@@ -255,6 +255,20 @@ func (a *Agent) AttachSession(sess Session) {
 	a.refreshContextTokens()
 }
 
+// UpdateTools changes live tool sessions, declarations and their prompt together.
+// A cancelled turn may still be finishing a tool call after the UI returns to idle.
+func (a *Agent) UpdateTools(update func() (*tools.Registry, string, error)) error {
+	if !a.runMu.TryLock() {
+		return errors.New("wait for the current turn to finish before changing tools")
+	}
+	defer a.runMu.Unlock()
+	registry, system, err := update()
+	if err == nil {
+		a.registry, a.system = registry, system
+	}
+	return err
+}
+
 func (a *Agent) SetSystemPrompt(system string) {
 	a.system = system
 }

@@ -21,6 +21,7 @@ import (
 	"cappi/internal/agent"
 	"cappi/internal/ai"
 	"cappi/internal/config"
+	"cappi/internal/mcp"
 	"cappi/internal/prompt"
 	"cappi/internal/tools"
 )
@@ -70,6 +71,8 @@ type Config struct {
 	Skills             []prompt.Skill
 	Agents             []prompt.ProjectInstructions
 	Diagnostics        []string
+	MCP                *mcp.Runtime
+	SetMCPEnabled      func(string, bool) error
 	Reload             func() ReloadResult
 }
 

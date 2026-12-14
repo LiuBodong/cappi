@@ -122,6 +122,37 @@ go build -o cappi ./cmd/cappi
 
 斜杠命令：`/help`、`/new`（`/clear`）、`/model`、`/think`、`/session`、`/sessions`、`/resume`、`/tree`、`/fork <id>`、`/compact`、`/skills`、`/skill:<name>`、`/reload`、`/name`、`/copy`、`/settings`、`/export [path]`、`/import <path>`、`/clone`、`/hotkeys`、`/quit`。
 
+## MCP 服务
+
+MCP 服务可以给模型提供额外的工具和资源。cappi 支持通过 stdio 启动本机程序，也支持连接 Streamable HTTP 地址。以文件系统服务为例，先安装 Node.js 和 pnpm，在打算提供给模型的目录运行以下命令。
+
+```bash
+./cappi mcp add files -- pnpm dlx @modelcontextprotocol/server-filesystem .
+./cappi mcp list
+./cappi -p '用 files 的工具列出当前目录的文件'
+```
+
+`add` 保存配置，`list` 实际连接并显示模型可以调用的工具。两条管理命令都可以在配置模型之前使用。在 TUI 里输入 `/mcp`，用 ↑/↓ 选中服务，按 Enter 切换启用或停用。也可以输入 `/mcp enable files` 或 `/mcp disable files`。启用会重新连接服务并加载它的工具和资源，停用会断开连接并撤下它们。切换在当前会话生效，并将 `enabled` 写回 `/mcp list` 中该服务旁显示的配置文件。
+
+用户配置位于 `~/.cappi/mcp.json`，设置 `CAPPI_HOME` 后则位于 `$CAPPI_HOME/mcp.json`。将已有服务的 `mcpServers` 条目复制到这个文件也可以使用。例如，将下列 `url` 换成你的服务地址，并在运行 cappi 的环境里设置 `DOCS_TOKEN`。
+
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" },
+      "timeout": 30
+    }
+  }
+}
+```
+
+- stdio 配置使用 `command`、`args`、`cwd` 和 `env`。相对 `cwd` 从启动 cappi 的目录解析。`env` 和 HTTP `headers` 都支持 `${NAME}` 环境变量。
+- `mcp add -l` 和 `mcp remove -l` 编辑当前目录的 `.cappi/mcp.json`。`./cappi` 和 `./cappi mcp list` 默认加载项目配置，并启动其中已启用的服务。项目里的同名服务覆盖用户配置。只写 `{"enabled": false}` 可以在该项目禁用已有服务。在陌生项目中可以用 `./cappi --no-mcp` 跳过本次会话的所有 MCP 连接。
+- 启动时并行连接各服务，默认超时 60 秒。单个服务失败时，其他服务和内置工具仍可使用。TUI、`-p` 和 `--mode json` 共用这一套工具。
+- 工具默认以 `mcp__服务名__工具名` 直接提供给模型。`exposure: "hidden"` 隐藏整个服务的工具和资源，`toolExposure` 可按工具原名指定 `direct` 或 `hidden`。有资源的服务还提供 `list_mcp_resources`、`list_mcp_resource_templates` 和 `read_mcp_resource`。
+
 ## 外观配置
 
 `~/.cappi/tui.json` 与运行配置分文件，省略的字段自动用默认值：

@@ -37,6 +37,7 @@ func (m *Model) commands() []command {
 		{name: "tree", usage: "/tree", desc: "显示会话树", run: (*Model).cmdTree},
 		{name: "fork", usage: "/fork <id>", desc: "从指定条目开新分支", run: (*Model).cmdFork},
 		{name: "compact", usage: "/compact [说明]", desc: "压缩当前上下文", run: (*Model).cmdCompact},
+		{name: "mcp", usage: "/mcp [list | enable/disable <服务>]", desc: "查看、启用或停用 MCP 服务", run: (*Model).cmdMCP},
 		{name: "skills", usage: "/skills", desc: "列出已加载技能", run: (*Model).cmdSkills},
 		{name: "reload", usage: "/reload", desc: "重载 AGENTS.md 与技能", run: (*Model).cmdReload},
 		{name: "name", usage: "/name [name]", desc: "查看或设置会话名", run: (*Model).cmdName},
@@ -594,6 +595,51 @@ func (m *Model) cmdCompact(note string) tea.Cmd {
 	}
 	m.status = "compacting"
 	return compactCmd(m.cfg.Agent, note)
+}
+
+func (m *Model) cmdMCP(args string) tea.Cmd {
+	fields := strings.Fields(args)
+	if len(fields) == 2 && (fields[0] == "enable" || fields[0] == "disable") {
+		return m.setMCPEnabled(fields[1], fields[0] == "enable")
+	}
+	if len(fields) == 1 && fields[0] == "list" {
+		m.addInfo(m.cfg.MCP.Status())
+		return nil
+	}
+	if len(fields) != 0 {
+		m.addWarn("用法：/mcp [list | enable <服务> | disable <服务>]")
+		return nil
+	}
+	servers := m.cfg.MCP.Servers()
+	if len(servers) == 0 {
+		m.addInfo(m.cfg.MCP.Status())
+		return nil
+	}
+	var items []pickerItem
+	for _, s := range servers {
+		items = append(items, pickerItem{label: s.Name, desc: s.State + "  " + s.Source, value: s.Enabled})
+	}
+	p := newPicker("MCP 服务", items, func(m *Model, item pickerItem) tea.Cmd {
+		return m.setMCPEnabled(item.label, !item.value.(bool))
+	})
+	p.hint = "Enter 启用/停用 · Esc 返回"
+	m.picker = p
+	return nil
+}
+
+func (m *Model) setMCPEnabled(name string, enabled bool) tea.Cmd {
+	if m.running {
+		m.addWarn("当前回合还在运行，按 Esc 中断后再切换服务")
+	} else if m.cfg.SetMCPEnabled == nil {
+		m.addWarn("MCP 未启用")
+	} else if err := m.cfg.SetMCPEnabled(name, enabled); err != nil {
+		m.addError(err.Error())
+	} else if enabled {
+		m.addSuccess("已启用 MCP 服务 " + name)
+	} else {
+		m.addSuccess("已停用 MCP 服务 " + name)
+	}
+	return nil
 }
 
 func (m *Model) cmdSkills(string) tea.Cmd {

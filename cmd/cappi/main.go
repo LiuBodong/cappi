@@ -19,6 +19,7 @@ import (
 	"cappi/internal/ai"
 	"cappi/internal/ai/openai"
 	"cappi/internal/config"
+	"cappi/internal/mcp"
 	"cappi/internal/prompt"
 	"cappi/internal/session"
 	"cappi/internal/tools"
@@ -49,6 +50,7 @@ func run() error {
 		noSession       bool
 		resume          bool
 		forkSession     bool
+		noMCP           bool
 		mode            string
 	)
 
@@ -91,16 +93,43 @@ func run() error {
 			}
 			userHome, _ := os.UserHomeDir()
 			uiCfg, tuiWarnings := config.LoadTUI(home)
-			registry := tools.NewRegistry(
+			builtins := []tools.Tool{
 				tools.NewRead(cwd, model.SupportsImages),
 				tools.NewWrite(cwd),
 				tools.NewEdit(cwd),
 				tools.NewBash(cwd),
-			)
+			}
+			var servers *mcp.Runtime
+			if !noMCP {
+				startup, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+				servers = mcp.Open(startup, home, cwd, version, model.SupportsImages)
+				defer servers.Close()
+				err := startup.Err()
+				stop()
+				if err != nil {
+					return err
+				}
+			}
+			buildRegistry := func() *tools.Registry {
+				if servers == nil {
+					return tools.NewRegistry(builtins...)
+				}
+				return tools.NewRegistry(append(builtins, servers.Tools...)...)
+			}
+			registry := buildRegistry()
 			instructions, warnings := prompt.LoadAgents(cwd)
 			skills := prompt.LoadSkills(cwd)
 			tuiMode := isTTY(os.Stdin) && isTTY(os.Stdout) && !printMode && mode == "text"
 			var diagnostics []string
+			if servers != nil {
+				for _, warning := range servers.Warnings() {
+					if tuiMode {
+						diagnostics = append(diagnostics, "mcp: "+warning)
+					} else {
+						fmt.Fprintln(os.Stderr, "mcp:", warning)
+					}
+				}
+			}
 			diagnostics = append(diagnostics, warnings...)
 			diagnostics = append(diagnostics, skills.Warnings...)
 			diagnostics = append(diagnostics, tuiWarnings...)
@@ -241,14 +270,25 @@ func run() error {
 				})
 			}
 
+			setMCPEnabled := func(name string, enabled bool) error {
+				return ag.UpdateTools(func() (*tools.Registry, string, error) {
+					if err := servers.SetEnabled(ctx, name, enabled); err != nil {
+						return nil, "", err
+					}
+					registry = buildRegistry()
+					return registry, prompt.Build(registry.Tools(), instructions, skills.Skills), nil
+				})
+			}
 			plainCfg := ui.Config{
-				Version:     version,
-				Model:       model.ModelID,
-				Cwd:         cwd,
-				Home:        home,
-				Models:      modelChoices,
-				SwitchModel: switchModelPlain,
-				Agent:       ag,
+				Version:       version,
+				Model:         model.ModelID,
+				Cwd:           cwd,
+				Home:          home,
+				Models:        modelChoices,
+				SwitchModel:   switchModelPlain,
+				MCP:           servers,
+				SetMCPEnabled: setMCPEnabled,
+				Agent:         ag,
 			}
 
 			reload := func() tui.ReloadResult {
@@ -256,7 +296,8 @@ func run() error {
 				reloadedSkills := prompt.LoadSkills(cwd)
 				reloadWarnings := append([]string{}, agentWarnings...)
 				reloadWarnings = append(reloadWarnings, reloadedSkills.Warnings...)
-				ag.SetSystemPrompt(prompt.Build(registry.Tools(), reloadedAgents, reloadedSkills.Skills))
+				instructions, skills = reloadedAgents, reloadedSkills
+				ag.SetSystemPrompt(prompt.Build(registry.Tools(), instructions, skills.Skills))
 				return tui.ReloadResult{
 					Skills:   reloadedSkills.Skills,
 					Agents:   reloadedAgents,
@@ -301,11 +342,13 @@ func run() error {
 					cfg.ThinkingLevel = level
 					return nil
 				},
-				Agent:       ag,
-				Skills:      skills.Skills,
-				Agents:      instructions,
-				Diagnostics: diagnostics,
-				Reload:      reload,
+				Agent:         ag,
+				Skills:        skills.Skills,
+				Agents:        instructions,
+				Diagnostics:   diagnostics,
+				Reload:        reload,
+				MCP:           servers,
+				SetMCPEnabled: setMCPEnabled,
 			}
 
 			if printMode {
@@ -348,6 +391,10 @@ func run() error {
 	cmd.Flags().StringVar(&mode, "mode", "text", "output mode: text or json")
 	cmd.Flags().BoolVar(&showVer, "version", false, "print version")
 
+	cmd.Flags().BoolVar(&noMCP, "no-mcp", false, "disable all MCP servers for this run")
+	cmd.AddCommand(newMCPCommand())
+	// Positional arguments that aren't subcommands are prompts.
+	cmd.Args = cobra.ArbitraryArgs
 	return cmd.ExecuteContext(context.Background())
 }
 

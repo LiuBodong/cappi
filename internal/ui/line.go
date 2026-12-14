@@ -15,6 +15,7 @@ import (
 
 	"cappi/internal/agent"
 	"cappi/internal/ai"
+	"cappi/internal/mcp"
 	"cappi/internal/session"
 )
 
@@ -25,13 +26,15 @@ type ModelChoice struct {
 }
 
 type Config struct {
-	Version     string
-	Model       string
-	Cwd         string
-	Home        string
-	Models      []ModelChoice
-	SwitchModel func(selector string) (string, error)
-	Agent       *agent.Agent
+	Version       string
+	Model         string
+	Cwd           string
+	Home          string
+	MCP           *mcp.Runtime
+	SetMCPEnabled func(string, bool) error
+	Models        []ModelChoice
+	SwitchModel   func(selector string) (string, error)
+	Agent         *agent.Agent
 }
 
 type Line struct {
@@ -112,7 +115,7 @@ func (l *Line) run(ctx context.Context, initial string) error {
 			case "/quit", "/exit":
 				return nil
 			case "/help":
-				fmt.Fprintln(l.out, "commands: /new  /model  /think  /session  /sessions  /resume  /tree  /fork  /compact  /help  /quit")
+				fmt.Fprintln(l.out, "commands: /new  /model  /think  /session  /sessions  /resume  /tree  /fork  /compact  /mcp  /help  /quit")
 				fmt.Fprintln(l.out)
 			case "/new":
 				if err := l.cfg.Agent.Reset(); err != nil {
@@ -121,6 +124,23 @@ func (l *Line) run(ctx context.Context, initial string) error {
 					fmt.Fprintln(l.out, "new conversation")
 				}
 				fmt.Fprintln(l.out)
+			case "/mcp":
+				fields := strings.Fields(input)
+				switch {
+				case len(fields) == 1 || (len(fields) == 2 && fields[1] == "list"):
+					fmt.Fprintln(l.out, l.cfg.MCP.Status())
+					if len(l.cfg.MCP.Servers()) > 0 {
+						fmt.Fprintln(l.out, "/mcp enable <server> | /mcp disable <server>")
+					}
+				case len(fields) == 3 && (fields[1] == "enable" || fields[1] == "disable") && l.cfg.SetMCPEnabled != nil:
+					if err := l.cfg.SetMCPEnabled(fields[2], fields[1] == "enable"); err != nil {
+						fmt.Fprintln(l.out, err)
+					} else {
+						fmt.Fprintln(l.out, fields[1]+"d", fields[2])
+					}
+				default:
+					fmt.Fprintln(l.out, "usage: /mcp [list | enable <server> | disable <server>]")
+				}
 			case "/session":
 				l.handleSession()
 			case "/sessions":

@@ -26,7 +26,7 @@ func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnio
 		}
 		parts := make([]oai.ChatCompletionContentPartUnionParam, 0, len(pendingImages)+1)
 		parts = append(parts, oai.ChatCompletionContentPartUnionParam{
-			OfText: &oai.ChatCompletionContentPartTextParam{Text: "[Image from the read tool result above]"},
+			OfText: &oai.ChatCompletionContentPartTextParam{Text: "[Image from the tool result above]"},
 		})
 		for _, img := range pendingImages {
 			parts = append(parts, oai.ChatCompletionContentPartUnionParam{
