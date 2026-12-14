@@ -39,7 +39,7 @@ func (m *Model) commands() []command {
 		{name: "compact", usage: "/compact [说明]", desc: "压缩当前上下文", run: (*Model).cmdCompact},
 		{name: "mcp", usage: "/mcp [list | enable/disable <服务>]", desc: "查看、启用或停用 MCP 服务", run: (*Model).cmdMCP},
 		{name: "skills", usage: "/skills", desc: "列出已加载技能", run: (*Model).cmdSkills},
-		{name: "reload", usage: "/reload", desc: "重载 AGENTS.md 与技能", run: (*Model).cmdReload},
+		{name: "reload", usage: "/reload", desc: "重载配置、提示词、技能与 MCP", run: (*Model).cmdReload},
 		{name: "name", usage: "/name [name]", desc: "查看或设置会话名", run: (*Model).cmdName},
 		{name: "copy", usage: "/copy", desc: "复制最后一条回复", run: (*Model).cmdCopy},
 		{name: "settings", usage: "/settings", desc: "打开设置面板", run: (*Model).cmdSettings},
@@ -171,6 +171,7 @@ func (m *Model) applyModel(selector string) (ModelInfo, error) {
 	m.cfg.Model = info.Label
 	m.cfg.Provider = info.Provider
 	m.cfg.Cost = info.Cost
+	m.cfg.SupportsImages = info.SupportsImages
 	if info.ContextWindow > 0 {
 		m.cfg.ContextWindow = info.ContextWindow
 	}
@@ -660,19 +661,55 @@ func (m *Model) cmdSkills(string) tea.Cmd {
 }
 
 func (m *Model) cmdReload(string) tea.Cmd {
+	if m.running {
+		m.addWarn("当前回合还在运行，按 Esc 中断后再重载")
+		return nil
+	}
 	if m.cfg.Reload == nil {
 		m.addWarn("reload unavailable")
 		return nil
 	}
-	result := m.cfg.Reload()
+	m.applyReload(m.cfg.Reload())
+	return nil
+}
+
+func (m *Model) applyReload(result ReloadResult) {
 	m.cfg.Skills = result.Skills
 	m.cfg.Agents = result.Agents
+	m.cfg.Models = result.Models
+	m.cfg.BranchSummary = result.BranchSummary
+	m.cfg.MCP = result.MCP
+	if result.Keymap != nil {
+		m.keymap = result.Keymap
+	}
+	if result.Model != nil {
+		m.cfg.Model = result.Model.Label
+		m.cfg.Provider = result.Model.Provider
+		m.cfg.Cost = result.Model.Cost
+		m.cfg.SupportsImages = result.Model.SupportsImages
+		if result.Model.ContextWindow > 0 {
+			m.cfg.ContextWindow = result.Model.ContextWindow
+		}
+	}
+	m.cfg.UI = result.UI
+	m.ui = result.UI
+	m.hideThinking = result.UI.HideThinking
+	m.glyphs = resolveGlyphs(result.UI.Icons.Mode)
+	m.applyEditorTheme()
+	m.layout()
 	m.paletteIndex = 0
-	m.addSuccess(fmt.Sprintf("reloaded: %d context files, %d skills", len(result.Agents), len(result.Skills)))
+
+	summary := []string{"config", "models", "tui", "keybindings"}
+	summary = append(summary,
+		fmt.Sprintf("%d context files", len(result.Agents)),
+		fmt.Sprintf("%d skills", len(result.Skills)))
+	if result.MCP != nil {
+		summary = append(summary, fmt.Sprintf("%d MCP servers", len(result.MCP.Servers())))
+	}
+	m.addSuccess("reloaded: " + strings.Join(summary, ", "))
 	for _, warning := range result.Warnings {
 		m.addWarn(warning)
 	}
-	return nil
 }
 
 func (m *Model) cmdName(args string) tea.Cmd {

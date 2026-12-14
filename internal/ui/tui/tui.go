@@ -39,16 +39,24 @@ type ModelChoice struct {
 
 // ModelInfo 是切换模型后需要同步到 TUI 的元数据。
 type ModelInfo struct {
-	Label         string
-	Provider      string
-	Cost          config.ModelCost
-	ContextWindow int
+	Label          string
+	Provider       string
+	Cost           config.ModelCost
+	ContextWindow  int
+	SupportsImages bool
 }
 
+// ReloadResult 是 /reload 从磁盘重新加载的全部状态。
 type ReloadResult struct {
-	Skills   []prompt.Skill
-	Agents   []prompt.ProjectInstructions
-	Warnings []string
+	Skills        []prompt.Skill
+	Agents        []prompt.ProjectInstructions
+	Models        []ModelChoice
+	Model         *ModelInfo
+	UI            config.TUIConfig
+	Keymap        *Keymap
+	BranchSummary config.BranchSummary
+	MCP           *mcp.Runtime
+	Warnings      []string
 }
 
 type Config struct {
@@ -102,6 +110,9 @@ type Model struct {
 	prompt       *promptState
 	search       searchState
 	selection    selectionState
+	lastClickAt  time.Time
+	lastClickX   int
+	lastClickY   int
 	expanded     bool
 	hideThinking bool
 	queue        agent.QueueState

@@ -243,10 +243,11 @@ func run() error {
 					return tui.ModelInfo{}, err
 				}
 				return tui.ModelInfo{
-					Label:         resolved.ModelID,
-					Provider:      resolved.Provider,
-					Cost:          resolved.Cost,
-					ContextWindow: resolved.ContextWindow,
+					Label:          resolved.ModelID,
+					Provider:       resolved.Provider,
+					Cost:           resolved.Cost,
+					ContextWindow:  resolved.ContextWindow,
+					SupportsImages: resolved.SupportsImages,
 				}, nil
 			}
 			switchModelPlain := func(selector string) (string, error) {
@@ -255,20 +256,26 @@ func run() error {
 			}
 
 			var modelChoices []ui.ModelChoice
-			if models != nil {
-				for providerID, provider := range models.Providers {
+			buildModelChoices := func(catalog *config.ModelsFile) []ui.ModelChoice {
+				if catalog == nil {
+					return nil
+				}
+				var choices []ui.ModelChoice
+				for providerID, provider := range catalog.Providers {
 					for _, entry := range provider.Models {
-						modelChoices = append(modelChoices, ui.ModelChoice{
+						choices = append(choices, ui.ModelChoice{
 							Selector: providerID + "/" + entry.ID,
 							ID:       entry.ID,
 							Name:     entry.Name,
 						})
 					}
 				}
-				sort.Slice(modelChoices, func(i, j int) bool {
-					return modelChoices[i].Selector < modelChoices[j].Selector
+				sort.Slice(choices, func(i, j int) bool {
+					return choices[i].Selector < choices[j].Selector
 				})
+				return choices
 			}
+			modelChoices = buildModelChoices(models)
 
 			setMCPEnabled := func(name string, enabled bool) error {
 				return ag.UpdateTools(func() (*tools.Registry, string, error) {
@@ -292,17 +299,106 @@ func run() error {
 			}
 
 			reload := func() tui.ReloadResult {
-				reloadedAgents, agentWarnings := prompt.LoadAgents(cwd)
-				reloadedSkills := prompt.LoadSkills(cwd)
-				reloadWarnings := append([]string{}, agentWarnings...)
-				reloadWarnings = append(reloadWarnings, reloadedSkills.Warnings...)
-				instructions, skills = reloadedAgents, reloadedSkills
-				ag.SetSystemPrompt(prompt.Build(registry.Tools(), instructions, skills.Skills))
-				return tui.ReloadResult{
-					Skills:   reloadedSkills.Skills,
-					Agents:   reloadedAgents,
-					Warnings: reloadWarnings,
+				var result tui.ReloadResult
+
+				nextCfg, err := config.Load()
+				if err != nil {
+					result.Warnings = append(result.Warnings, "config: "+err.Error())
+					nextCfg = cfg
 				}
+				nextModels, err := config.LoadModels()
+				if err != nil {
+					result.Warnings = append(result.Warnings, "models: "+err.Error())
+					nextModels = models
+				}
+
+				// 保持当前模型不变，只按新配置刷新它的参数。
+				nextModel := model
+				switch {
+				case nextModels != nil && model.Provider != "config":
+					if resolved, err := resolveSelector(nextModels, model.Provider+"/"+model.ModelID, baseURL); err != nil {
+						result.Warnings = append(result.Warnings, "models: "+err.Error()+" (keeping current model)")
+					} else {
+						nextModel = resolved
+					}
+				case nextModels == nil:
+					if resolved, err := resolveModel(nextCfg, nil, model.ModelID, baseURL); err != nil {
+						result.Warnings = append(result.Warnings, "model: "+err.Error()+" (keeping current model)")
+					} else {
+						nextModel = resolved
+					}
+				}
+
+				applyModel := model
+				if nextProvider, err := newProvider(nextModel, nextCfg); err != nil {
+					result.Warnings = append(result.Warnings, "model: "+err.Error()+" (keeping current provider)")
+				} else {
+					ag.ApplyModel(nextProvider, agent.ModelConfig{
+						Provider:         nextModel.Provider,
+						ID:               nextModel.ModelID,
+						MaxTokens:        nextModel.MaxOutputTokens,
+						ContextWindow:    nextModel.ContextWindow,
+						ThinkingLevelMap: nextModel.ThinkingLevelMap,
+					}, nextCfg.ThinkingLevel)
+					model = nextModel
+					applyModel = nextModel
+					result.Model = &tui.ModelInfo{
+						Label:          nextModel.ModelID,
+						Provider:       nextModel.Provider,
+						Cost:           nextModel.Cost,
+						ContextWindow:  nextModel.ContextWindow,
+						SupportsImages: nextModel.SupportsImages,
+					}
+				}
+
+				ag.ConfigureQueue(nextCfg.SteeringMode, nextCfg.FollowUpMode)
+				ag.ConfigureTurns(nextCfg.MaxTurns)
+				ag.ConfigureCompaction(agent.Compaction{
+					Enabled:          nextCfg.Compaction.Enabled,
+					ContextWindow:    applyModel.ContextWindow,
+					ReserveTokens:    nextCfg.Compaction.ReserveTokens,
+					KeepRecentTokens: nextCfg.Compaction.KeepRecentTokens,
+				})
+
+				nextUI, uiWarnings := config.LoadTUI(home)
+				result.UI = nextUI
+				result.Warnings = append(result.Warnings, uiWarnings...)
+				nextKeymap, keyWarnings := tui.LoadKeymap(home)
+				result.Keymap = nextKeymap
+				result.Warnings = append(result.Warnings, keyWarnings...)
+
+				nextAgents, agentWarnings := prompt.LoadAgents(cwd)
+				nextSkills := prompt.LoadSkills(cwd)
+				result.Warnings = append(result.Warnings, agentWarnings...)
+				result.Warnings = append(result.Warnings, nextSkills.Warnings...)
+
+				cfg = nextCfg
+				models = nextModels
+				modelChoices = buildModelChoices(models)
+				instructions, skills = nextAgents, nextSkills
+				result.Skills = nextSkills.Skills
+				result.Agents = nextAgents
+				result.Models = tuiModelChoices(modelChoices)
+				result.BranchSummary = nextCfg.BranchSummary
+
+				err = ag.UpdateTools(func() (*tools.Registry, string, error) {
+					if servers != nil {
+						refreshed := mcp.Open(ctx, home, cwd, version, nextModel.SupportsImages)
+						old := servers
+						servers = refreshed
+						registry = buildRegistry()
+						old.Close()
+						result.Warnings = append(result.Warnings, refreshed.Warnings()...)
+					} else {
+						registry = buildRegistry()
+					}
+					return registry, prompt.Build(registry.Tools(), instructions, skills.Skills), nil
+				})
+				if err != nil {
+					result.Warnings = append(result.Warnings, "tools: "+err.Error())
+				}
+				result.MCP = servers
+				return result
 			}
 
 			tuiCfg := tui.Config{

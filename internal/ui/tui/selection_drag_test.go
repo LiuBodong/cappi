@@ -10,7 +10,7 @@ func TestMouseDragSelection(t *testing.T) {
 	m, start := selectionModel(t)
 	row := -1
 	for i, visual := range m.visualRows() {
-		if visual.line == start && visual.startCell == 0 {
+		if visual.line == start && visual.startRune == 0 {
 			row = i
 			break
 		}

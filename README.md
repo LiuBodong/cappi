@@ -88,7 +88,7 @@ go build -o cappi ./cmd/cappi
 - 助手回复在流式输出时约每 150ms 增量排版一次 Markdown，定稿后立即重排；围栏代码块用圆角框包住，定稿后上边框带可点击的 `[Copy]`（鼠标左键复制原文），流式期间不显示。
 - 思考块可以隐藏，只留 `💡 think ⠋ 最后一行`，消息结束冻结为 `✓`。
 - 模型、思考等级、会话、命令面板和设置列表：选中项整行高亮并在行首显示 `->`，未选中行用等宽空白对齐。
-- 鼠标滚轮滚动、点击工具行展开/收起、拖选文本松开即复制；`Ctrl+Shift+F` 搜索转写，`Ctrl+Shift+↑/↓` 跳用户消息。
+- 鼠标滚轮滚动、点击工具行展开/收起、拖选文本松开即复制、双击单词选中并复制；`Ctrl+Shift+F` 搜索转写，`Ctrl+Shift+↑/↓` 跳用户消息。
 - 复制、粘贴、模型切换等临时提示显示在右上角浮层：信息紫、成功绿、警告黄、错误红；信息/成功约 3 秒消失，警告 5 秒，错误 6 秒并保留在转写区。
 - 回合结束底栏冻结 `✓ done 1m23s`，下次输入时清除。
 
@@ -121,6 +121,8 @@ go build -o cappi ./cmd/cappi
 ```
 
 斜杠命令：`/help`、`/new`（`/clear`）、`/model`、`/think`、`/session`、`/sessions`、`/resume`、`/tree`、`/fork <id>`、`/compact`、`/skills`、`/skill:<name>`、`/reload`、`/name`、`/copy`、`/settings`、`/export [path]`、`/import <path>`、`/clone`、`/hotkeys`、`/quit`。
+
+`/reload` 把磁盘上的状态整个重新加载一遍：`config.json`、`models.json`、`tui.json`、`keybindings.json`、AGENTS.md、技能，以及 MCP 配置（重新连接所有服务）。当前模型保持不变，只刷新它的参数；每个来源出错时会保留旧值并给出警告。回合运行中不能重载，先按 `Esc` 中断。
 
 ## MCP 服务
 
@@ -202,7 +204,7 @@ MCP 服务可以给模型提供额外的工具和资源。cappi 支持通过 std
 
 ## 技能
 
-技能是含 `SKILL.md` 的目录，遵循 [Agent Skills](https://agentskills.io/specification) 规范。启动时从项目 `<cwd>/.agents/skills`（逐级向上到 git 仓库根）和用户 `~/.agents/skills` 发现技能，把名称、描述和路径放进系统提示词；模型需要时用 `read` 读取全文。TUI 里还可以用 `/skills` 列出技能、`/skill:<name> [说明]` 强制加载，`/reload` 重新扫描。
+技能是含 `SKILL.md` 的目录，遵循 [Agent Skills](https://agentskills.io/specification) 规范。启动时从项目 `<cwd>/.agents/skills`（逐级向上到 git 仓库根）和用户 `~/.agents/skills` 发现技能，把名称、描述和路径放进系统提示词；模型需要时用 `read` 读取全文。TUI 里还可以用 `/skills` 列出技能、`/skill:<name> [说明]` 强制加载；改完技能文件后运行 `/reload` 重新扫描。
 
 启动时 stderr 会显示加载了哪些技能。
 

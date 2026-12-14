@@ -319,17 +319,30 @@ func (a *Agent) Close() error {
 }
 
 func (a *Agent) SetModel(provider ai.Provider, model ModelConfig, thinkingLevel string) error {
+	a.ApplyModel(provider, model, thinkingLevel)
+	// 换模型不改变历史；保留已有的上下文估算，底栏按新窗口重新算百分比。
+	if a.sess != nil {
+		return a.sess.AppendModelChange(model.Provider, model.ID)
+	}
+	return nil
+}
+
+// ApplyModel 更新模型参数但不写会话事件，供 /reload 按最新配置刷新当前模型。
+func (a *Agent) ApplyModel(provider ai.Provider, model ModelConfig, thinkingLevel string) {
 	a.provider = provider
 	a.maxTokens = model.MaxTokens
 	a.contextWindow = model.ContextWindow
 	a.ConfigureThinking(thinkingLevel, model.ThinkingLevelMap)
 	a.setLastInput(0)
 	a.lastRequestLen = 0
-	// 换模型不改变历史；保留已有的上下文估算，底栏按新窗口重新算百分比。
-	if a.sess != nil {
-		return a.sess.AppendModelChange(model.Provider, model.ID)
+}
+
+// ConfigureTurns 更新单回合最大模型调用次数。
+func (a *Agent) ConfigureTurns(maxTurns int) {
+	if maxTurns <= 0 {
+		maxTurns = 100
 	}
-	return nil
+	a.maxTurns = maxTurns
 }
 
 func (a *Agent) Fork(entryID string) error {
