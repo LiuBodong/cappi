@@ -96,7 +96,7 @@ func (m *Model) renderBlock(b *block) string {
 		}
 		// 流式期间按固定间隔重排 Markdown；宽度变化或消息定稿时立即重排。
 		if b.final || b.rendered == "" || b.renderedWidth != width || time.Since(b.renderedAt) >= streamRenderInterval {
-			rendered := renderMarkdown(b.text, width, m.theme.Dark, b.final)
+			rendered := renderMarkdownWith(b.text, width, m.theme.Dark, b.final, m.ui.RenderMath)
 			b.rendered = rendered.text
 			b.copies = rendered.copies
 			b.renderedWidth = width

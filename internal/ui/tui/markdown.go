@@ -12,6 +12,7 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/doug/termtex"
 )
 
 // codeCopy 记录代码块 [Copy] 标签在渲染文本里的位置。
@@ -33,11 +34,22 @@ const (
 	codePadX          = 2
 	fenceBacktick     = 96
 	fenceTilde        = 126
+	// proseTilde 是正文波浪线的临时占位符。GFM 把成对的 ~（goldmark 连单个
+	// ~ 也接受）当作删除线定界符，聊天正文里 "3~5"、"约 14.7~13.2" 这类写法
+	// 会被整段划上线。渲染前把 ~ 换成私用区字符、渲染后换回来，既保留原字符
+	// 又不会触发删除线；行内代码也走同一段文本，换回后仍是 ~。
+	proseTilde = "\ue000"
 )
 
-// renderMarkdown 把助手回复渲染成终端文本。围栏代码块用圆角框包住，
-// 定稿时在上边框放一个可点击的 [Copy] 标签；withCopy=false 时保留框但不放标签。
+// renderMarkdown 把助手回复渲染成终端文本，公式按默认设置排版。
 func renderMarkdown(text string, width int, dark, withCopy bool) markdownRender {
+	return renderMarkdownWith(text, width, dark, withCopy, true)
+}
+
+// renderMarkdownWith 是 renderMarkdown 的完整版本：围栏代码块用圆角框包住，
+// 定稿时在上边框放一个可点击的 [Copy] 标签（withCopy=false 时不放）；
+// latex=false 时公式保持源码，不做任何替换。
+func renderMarkdownWith(text string, width int, dark, withCopy, latex bool) markdownRender {
 	if strings.TrimSpace(text) == "" {
 		return markdownRender{}
 	}
@@ -56,6 +68,10 @@ func renderMarkdown(text string, width int, dark, withCopy bool) markdownRender 
 	var out []string
 	var copies []codeCopy
 	appendSegment := func(lines []string) {
+		// glamour 有时会在段落前留空行；统一由这里只放一个分隔空行。
+		for len(lines) > 0 && strings.TrimSpace(ansi.Strip(lines[0])) == "" {
+			lines = lines[1:]
+		}
 		if len(lines) == 0 {
 			return
 		}
@@ -81,17 +97,114 @@ func renderMarkdown(text string, width int, dark, withCopy bool) markdownRender 
 			}
 			continue
 		}
-		rendered, err := renderer.Render(segment.text)
-		if err != nil {
-			rendered = segment.text
+		parts := []mdSegment{{text: segment.text}}
+		if latex {
+			parts = splitDisplayMath(segment.text)
 		}
-		rendered = strings.Trim(rendered, "\n")
-		if strings.TrimSpace(rendered) == "" {
-			continue
+		for _, part := range parts {
+			if part.math {
+				appendSegment(renderMathBlock(theme, part.text, width))
+				continue
+			}
+			prose := part.text
+			if latex {
+				// 行内 $...$ 交给 termtex 压成单行 Unicode；过长的公式由
+				// termtex 在关系符处折行，不会撑破正文宽度。
+				prose = termtex.Expand(prose, termtex.Style{Width: max(20, width-4)})
+			}
+			rendered, err := renderer.Render(strings.ReplaceAll(prose, "~", proseTilde))
+			if err != nil {
+				rendered = part.text
+			}
+			rendered = strings.ReplaceAll(rendered, proseTilde, "~")
+			rendered = strings.Trim(rendered, "\n")
+			if strings.TrimSpace(rendered) == "" {
+				continue
+			}
+			appendSegment(strings.Split(rendered, "\n"))
 		}
-		appendSegment(strings.Split(rendered, "\n"))
 	}
 	return markdownRender{text: strings.Join(out, "\n"), copies: copies}
+}
+
+// renderMathBlock 把 $$...$$ 排成独立的公式块：用正文色、缩进两格，不套
+// 代码框、不参与 Markdown 换行。解析失败时退回原始源码，保证内容不丢。
+func renderMathBlock(theme Theme, expr string, width int) []string {
+	out, err := termtex.Render(expr, termtex.Style{Width: max(20, width-4)})
+	if err != nil {
+		out = "$$" + expr + "$$"
+	}
+	lines := strings.Split(strings.Trim(out, "\n"), "\n")
+	rendered := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimRight(line, " ")
+		if line == "" {
+			rendered = append(rendered, "")
+			continue
+		}
+		rendered = append(rendered, "  "+theme.Text.Render(line))
+	}
+	return rendered
+}
+
+// splitDisplayMath 把正文按 $$...$$ 切成普通段落和公式段；行内代码里的
+// 美元符号和转义的 \$ 不算定界符。没有闭合的 $$ 按普通文字处理。
+func splitDisplayMath(text string) []mdSegment {
+	var segments []mdSegment
+	var prose strings.Builder
+	flush := func() {
+		if prose.Len() == 0 {
+			return
+		}
+		segments = append(segments, mdSegment{text: prose.String()})
+		prose.Reset()
+	}
+	for i := 0; i < len(text); {
+		if text[i] == '\x60' {
+			if end := codeSpanEnd(text, i); end > i {
+				prose.WriteString(text[i:end])
+				i = end
+				continue
+			}
+		}
+		if text[i] == '$' && strings.HasPrefix(text[i:], "$$") && !escapedAt(text, i) {
+			if end := strings.Index(text[i+2:], "$$"); end >= 0 {
+				end += i + 2
+				if expr := strings.TrimSpace(text[i+2 : end]); expr != "" {
+					flush()
+					segments = append(segments, mdSegment{text: expr, math: true})
+					i = end + 2
+					continue
+				}
+			}
+		}
+		prose.WriteByte(text[i])
+		i++
+	}
+	flush()
+	return segments
+}
+
+// codeSpanEnd 返回从 start 开始的行内代码结束后的下标，找不到闭合返回 0。
+func codeSpanEnd(text string, start int) int {
+	n := 0
+	for start+n < len(text) && text[start+n] == '\x60' {
+		n++
+	}
+	closer := strings.Repeat("\x60", n)
+	if idx := strings.Index(text[start+n:], closer); idx >= 0 {
+		return start + n + idx + len(closer)
+	}
+	return 0
+}
+
+// escapedAt 判断 text[i] 前面的反斜杠是不是奇数个。
+func escapedAt(text string, i int) bool {
+	n := 0
+	for k := i - 1; k >= 0 && text[k] == '\\'; k-- {
+		n++
+	}
+	return n%2 == 1
 }
 
 // markdownStyles 基于内置深浅样式，重写标题样式：内置样式会把 "## " /
@@ -118,6 +231,7 @@ func markdownStyles(dark bool) glamouransi.StyleConfig {
 type mdSegment struct {
 	text string
 	code bool
+	math bool
 	lang string
 }
 
