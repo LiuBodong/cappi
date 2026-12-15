@@ -71,8 +71,7 @@ type treePanel struct {
 
 func (m *Model) openTree() tea.Cmd {
 	// 回退会移动 leaf，标签会写会话文件，都必须等当前回合结束。
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	entries, leaf := m.cfg.Agent.Tree()

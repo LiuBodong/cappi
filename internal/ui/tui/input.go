@@ -339,8 +339,7 @@ func (m *Model) submit(text, skill string) tea.Cmd {
 }
 
 func (m *Model) submitDisplay(text, display, skill string) tea.Cmd {
-	if m.status == "summarizing branch" || m.status == "compacting" {
-		m.addWarn("后台任务还在运行，请稍候")
+	if m.rejectBusy() {
 		return nil
 	}
 	m.selection = selectionState{}
@@ -376,12 +375,12 @@ func (m *Model) submitDisplay(text, display, skill string) tea.Cmd {
 	m.events = ch
 	ag := m.cfg.Agent
 	// 事件通道压满时 emit 不能被卡住，否则模型还在输出、ctx 取消也拦不住它。
-	ag.Emit = func(event agent.Event) {
+	ag.SetEmit(func(event agent.Event) {
 		select {
 		case ch <- agentEventMsg{event: event, run: run}:
 		case <-ctx.Done():
 		}
-	}
+	})
 	message := m.outgoingMessage(text)
 	go func() {
 		_, err := ag.RunMessage(ctx, message)

@@ -63,8 +63,25 @@ func (e *rawEditor) skipEscape() {
 	if err != nil {
 		return
 	}
-	if r == '[' || r == 'O' {
+	switch r {
+	case '[':
+		// CSI：参数字节和中间字节之后是 0x40–0x7E 的终止字节。
+		// 不能只读一个字符，否则 PageUp（ESC[5~）、Ctrl+方向键等
+		// 序列的剩余部分会被当成普通输入插入编辑缓冲区。
+		for {
+			c, _, err := e.in.ReadRune()
+			if err != nil {
+				return
+			}
+			if c >= 0x40 && c <= 0x7e {
+				return
+			}
+		}
+	case 'O':
+		// SS3：F1-F4 等按键后面只跟一个终止字符。
 		_, _, _ = e.in.ReadRune()
+	default:
+		// ESC + 普通字符（Alt+键等）：已经消费了后面的字符。
 	}
 }
 

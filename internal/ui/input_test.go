@@ -19,6 +19,10 @@ func TestRawEditorLines(t *testing.T) {
 		{"ctrl-j", "ab\ncd\r", "ab\ncd"},
 		{"backspace", "abc\x7f\r", "ab"},
 		{"arrow-ignored", "ab\x1b[Dc\r", "abc"},
+		{"pageup", "ab\x1b[5~c\r", "abc"},
+		{"delete", "ab\x1b[3~c\r", "abc"},
+		{"ctrl-arrow", "ab\x1b[1;5Ac\r", "abc"},
+		{"ss3", "ab\x1bOPc\r", "abc"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

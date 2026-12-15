@@ -264,9 +264,27 @@ func LoadImage(cwd, path string) (ai.Image, error) {
 	if err != nil {
 		return ai.Image{}, err
 	}
-	data, err := os.ReadFile(resolved)
+	info, err := os.Stat(resolved)
 	if err != nil {
 		return ai.Image{}, err
+	}
+	if info.IsDir() {
+		return ai.Image{}, fmt.Errorf("%s: is a directory", path)
+	}
+	if info.Size() > MaxImageFileBytes {
+		return ai.Image{}, fmt.Errorf("%s: image is %s, exceeds %s limit", path, formatSize(int(info.Size())), formatSize(MaxImageFileBytes))
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		return ai.Image{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxImageFileBytes+1))
+	if err != nil {
+		return ai.Image{}, err
+	}
+	if len(data) > MaxImageFileBytes {
+		return ai.Image{}, fmt.Errorf("%s: image is %s, exceeds %s limit", path, formatSize(len(data)), formatSize(MaxImageFileBytes))
 	}
 	image, err := LoadImageBytes(data)
 	if err != nil {

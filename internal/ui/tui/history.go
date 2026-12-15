@@ -10,7 +10,16 @@ import (
 )
 
 func (m *Model) reseed() {
-	messages := m.cfg.Agent.Messages()
+	all := m.cfg.Agent.Messages()
+	m.lastAssistant = ""
+	for _, msg := range all {
+		if msg.Role == ai.RoleAssistant {
+			if text := msg.Text(); text != "" {
+				m.lastAssistant = text
+			}
+		}
+	}
+	messages := all
 	const maxMessages = 20
 	if len(messages) > maxMessages {
 		messages = messages[len(messages)-maxMessages:]

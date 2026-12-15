@@ -26,6 +26,9 @@ func SaveDefaultModel(home, selector string) error {
 	if err := json.Unmarshal(data, &root); err != nil {
 		return fmt.Errorf("parse models %s: %w", path, err)
 	}
+	if root == nil {
+		return fmt.Errorf("parse models %s: expected a JSON object", path)
+	}
 	value, err := json.Marshal(selector)
 	if err != nil {
 		return err
@@ -50,6 +53,9 @@ func SaveThinkingLevel(home, level string) error {
 	case err == nil:
 		if err := json.Unmarshal(data, &root); err != nil {
 			return fmt.Errorf("parse config %s: %w", path, err)
+		}
+		if root == nil {
+			return fmt.Errorf("parse config %s: expected a JSON object", path)
 		}
 	case errors.Is(err, os.ErrNotExist):
 	default:

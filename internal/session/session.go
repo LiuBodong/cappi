@@ -41,6 +41,8 @@ const (
 	EntryModelChange   EntryType = "model_change"
 	EntrySessionInfo   EntryType = "session_info"
 	EntryLabel         EntryType = "label"
+	// EntryLeaf 是只用于持久化当前 leaf 选择的元数据条目，不进入树和模型上下文。
+	EntryLeaf EntryType = "leaf"
 )
 
 type Entry struct {
@@ -274,13 +276,35 @@ func (m *Manager) Fork(entryID string) error {
 	if !found {
 		return fmt.Errorf("entry %q not found", entryID)
 	}
+	if err := m.writeLeafMarker(entryID); err != nil {
+		return err
+	}
 	m.leafID = entryID
 	m.rebuild()
 	return nil
 }
 
+func (m *Manager) writeLeafMarker(targetID string) error {
+	if err := m.ensureFile(); err != nil {
+		return err
+	}
+	entry := Entry{
+		Type:      EntryLeaf,
+		ID:        newEntryID(),
+		ParentID:  m.parentID(),
+		Timestamp: now(),
+		TargetID:  targetID,
+	}
+	return m.writeEntry(entry)
+}
+
 // ResetLeaf 把 leaf 移到所有条目之前，下一条消息将成为新的根。
 func (m *Manager) ResetLeaf() {
+	if m.file != nil && len(m.entries) > 0 {
+		if err := m.writeLeafMarker(""); err != nil {
+			m.warnings = append(m.warnings, fmt.Sprintf("write leaf marker: %v", err))
+		}
+	}
 	m.leafID = ""
 	m.rebuild()
 }
@@ -551,6 +575,14 @@ func (m *Manager) load() error {
 				var entry Entry
 				if err := json.Unmarshal(line, &entry); err != nil {
 					m.warnings = append(m.warnings, fmt.Sprintf("line %d: %v", lineNo, err))
+				} else if entry.Type == EntryLeaf {
+					if entry.TargetID == "" {
+						m.leafID = ""
+					} else if hasEntry(m.entries, entry.TargetID) {
+						m.leafID = entry.TargetID
+					} else {
+						m.warnings = append(m.warnings, fmt.Sprintf("line %d: leaf target %q not found", lineNo, entry.TargetID))
+					}
 				} else {
 					m.entries = append(m.entries, entry)
 					m.leafID = entry.ID
@@ -570,8 +602,58 @@ func (m *Manager) load() error {
 	if !headerRead {
 		return errors.New("empty session file")
 	}
+	// 上次崩溃可能留下没有换行的半截行；先补一个换行，避免之后追加的记录
+	// 和残行粘在一起。
+	if err := ensureTrailingNewline(m.file); err != nil {
+		return fmt.Errorf("repair session trailing newline: %w", err)
+	}
 	m.rebuild()
 	return nil
+}
+
+func hasEntry(entries []Entry, id string) bool {
+	for _, entry := range entries {
+		if entry.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureTrailingNewline(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return nil
+	}
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+		return err
+	}
+	if last[0] == '\n' {
+		return nil
+	}
+	if _, err := f.Write([]byte("\n")); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+// effectiveLeaf 根据按写入顺序排列的条目计算当前 leaf；叶子标记优先覆盖前面的条目。
+func effectiveLeaf(entries []Entry) string {
+	leaf := ""
+	for _, entry := range entries {
+		if entry.Type == EntryLeaf {
+			leaf = entry.TargetID
+			continue
+		}
+		if entry.ID != "" {
+			leaf = entry.ID
+		}
+	}
+	return leaf
 }
 
 // OpenLatest 打开当前目录最近一个有消息的会话；没有时返回 nil, nil。

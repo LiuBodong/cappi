@@ -93,12 +93,15 @@ func run() error {
 			}
 			userHome, _ := os.UserHomeDir()
 			uiCfg, tuiWarnings := config.LoadTUI(home)
-			builtins := []tools.Tool{
-				tools.NewRead(cwd, model.SupportsImages),
-				tools.NewWrite(cwd),
-				tools.NewEdit(cwd),
-				tools.NewBash(cwd),
+			buildBuiltins := func(supportsImages bool) []tools.Tool {
+				return []tools.Tool{
+					tools.NewRead(cwd, supportsImages),
+					tools.NewWrite(cwd),
+					tools.NewEdit(cwd),
+					tools.NewBash(cwd),
+				}
 			}
+			builtins := buildBuiltins(model.SupportsImages)
 			var servers *mcp.Runtime
 			if !noMCP {
 				startup, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -256,8 +259,17 @@ func run() error {
 					return tui.ModelInfo{}, err
 				}
 				model = resolved
-				// 模型切换后同步系统提示词里的 model 块，历史对话继续沿用同一份提示词。
-				ag.SetSystemPrompt(buildPrompt(resolved))
+				// 模型切换后同步系统提示词、read 工具和 MCP 工具对图片的支持状态。
+				if err := ag.UpdateTools(func() (*tools.Registry, string, error) {
+					builtins = buildBuiltins(resolved.SupportsImages)
+					if servers != nil {
+						servers.SetImages(resolved.SupportsImages)
+					}
+					registry = buildRegistry()
+					return registry, buildPrompt(resolved), nil
+				}); err != nil {
+					return tui.ModelInfo{}, err
+				}
 				return tui.ModelInfo{
 					Label:          resolved.ModelID,
 					Provider:       resolved.Provider,
@@ -399,8 +411,9 @@ func run() error {
 				result.BranchSummary = nextCfg.BranchSummary
 
 				err = ag.UpdateTools(func() (*tools.Registry, string, error) {
+					builtins = buildBuiltins(model.SupportsImages)
 					if servers != nil {
-						refreshed := mcp.Open(ctx, home, cwd, version, nextModel.SupportsImages)
+						refreshed := mcp.Open(ctx, home, cwd, version, model.SupportsImages)
 						old := servers
 						servers = refreshed
 						registry = buildRegistry()
@@ -535,7 +548,7 @@ func runJSON(ctx context.Context, ag *agent.Agent, sess agent.Session, cwd, mode
 	if err := out.Session(id, cwd, model); err != nil {
 		return err
 	}
-	ag.Emit = out.Emit
+	ag.SetEmit(out.Emit)
 	_, err = ag.Run(ctx, prompt)
 	return err
 }

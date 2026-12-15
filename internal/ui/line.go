@@ -59,7 +59,7 @@ func Run(ctx context.Context, cfg Config, initial string) error {
 }
 
 func (l *Line) run(ctx context.Context, initial string) error {
-	l.cfg.Agent.Emit = l.handleEvent
+	l.cfg.Agent.SetEmit(l.handleEvent)
 	l.renderer = NewRenderer(l.out, l.color)
 	fmt.Fprintf(l.out, "cappi %s\nmodel  %s\nthink  %s\nsession %s\ncwd    %s\n\n",
 		l.cfg.Version, l.cfg.Model, l.cfg.Agent.ThinkingLevel(), l.cfg.Agent.SessionLabel(), l.cfg.Cwd)

@@ -43,8 +43,18 @@ func TestCloneAfterRewindUsesActivePath(t *testing.T) {
 	if got := len(ag.PathEntries()); got != 2 {
 		t.Fatalf("active path entries = %d, want 2", got)
 	}
-	if _, diskEntries, err := session.ReadEntries(sess.Path()); err != nil || len(diskEntries) != 3 {
-		t.Fatalf("disk entries = %d err=%v, want 3", len(diskEntries), err)
+	_, diskEntries, err := session.ReadEntries(sess.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	diskMessages := 0
+	for _, entry := range diskEntries {
+		if entry.Type == session.EntryMessage {
+			diskMessages++
+		}
+	}
+	if diskMessages != 3 {
+		t.Fatalf("disk messages = %d, want 3", diskMessages)
 	}
 
 	oldID := ag.SessionID()

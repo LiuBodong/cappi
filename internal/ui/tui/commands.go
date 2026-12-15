@@ -24,6 +24,28 @@ type compactDoneMsg struct {
 	err    error
 }
 
+// rejectBusy 拒绝在回合运行或后台任务进行期间修改 Agent / session 的命令。
+func (m *Model) rejectBusy() bool {
+	if m.running {
+		m.addWarn("当前回合还在运行，按 Esc 中断")
+		return true
+	}
+	switch m.status {
+	case "summarizing branch", "compacting":
+		m.addWarn("后台任务还在运行，请稍候")
+		return true
+	}
+	return false
+}
+
+func (m *Model) rejectRunningShell() bool {
+	if m.hasRunningShell() {
+		m.addWarn("shell 命令还在运行，请稍候")
+		return true
+	}
+	return false
+}
+
 func (m *Model) commands() []command {
 	cmds := []command{
 		{name: "help", usage: "/help", desc: "查看命令", run: (*Model).cmdHelp},
@@ -76,8 +98,7 @@ func (m *Model) cmdHelp(string) tea.Cmd {
 }
 
 func (m *Model) cmdNew(string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	if err := m.cfg.Agent.Reset(); err != nil {
@@ -98,6 +119,9 @@ func (m *Model) cmdNew(string) tea.Cmd {
 }
 
 func (m *Model) cmdModel(args string) tea.Cmd {
+	if m.rejectBusy() {
+		return nil
+	}
 	if args != "" {
 		return m.switchModel(args)
 	}
@@ -132,6 +156,9 @@ func (m *Model) cmdModel(args string) tea.Cmd {
 		}
 		selector := p.filtered[p.index].value.(string)
 		m.picker = nil
+		if m.rejectBusy() {
+			return true, nil
+		}
 		if _, err := m.applyModel(selector); err != nil {
 			m.addError(err.Error())
 			return true, nil
@@ -152,6 +179,9 @@ func (m *Model) cmdModel(args string) tea.Cmd {
 }
 
 func (m *Model) switchModel(selector string) tea.Cmd {
+	if m.rejectBusy() {
+		return nil
+	}
 	info, err := m.applyModel(selector)
 	if err != nil {
 		m.addError(err.Error())
@@ -180,6 +210,9 @@ func (m *Model) applyModel(selector string) (ModelInfo, error) {
 }
 
 func (m *Model) cmdThink(args string) tea.Cmd {
+	if m.rejectBusy() {
+		return nil
+	}
 	if args != "" {
 		if err := m.cfg.Agent.SetThinkingLevel(args); err != nil {
 			m.addError(err.Error())
@@ -194,6 +227,9 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 		items = append(items, pickerItem{label: level, current: level == current, value: level})
 	}
 	p := newPicker("思考等级", items, func(m *Model, item pickerItem) tea.Cmd {
+		if m.rejectBusy() {
+			return nil
+		}
 		level := item.value.(string)
 		if err := m.cfg.Agent.SetThinkingLevel(level); err != nil {
 			m.addError(err.Error())
@@ -213,6 +249,9 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 		}
 		level := p.filtered[p.index].value.(string)
 		m.picker = nil
+		if m.rejectBusy() {
+			return true, nil
+		}
 		if err := m.cfg.Agent.SetThinkingLevel(level); err != nil {
 			m.addError(err.Error())
 			return true, nil
@@ -233,6 +272,9 @@ func (m *Model) cmdThink(args string) tea.Cmd {
 }
 
 func (m *Model) cmdSession(string) tea.Cmd {
+	if m.rejectBusy() {
+		return nil
+	}
 	label, path, messages := m.cfg.Agent.SessionInfo()
 	usage := m.cfg.Agent.Usage()
 	if path == "" {
@@ -281,8 +323,7 @@ func (m *Model) cmdSessions(string) tea.Cmd {
 }
 
 func (m *Model) cmdResume(string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	infos, err := session.List(m.cfg.Home, m.cfg.Cwd)
@@ -338,6 +379,10 @@ func (m *Model) cmdResume(string) tea.Cmd {
 	}
 	p := newPicker("恢复会话", items, func(m *Model, item pickerItem) tea.Cmd {
 		info := item.value.(session.Info)
+		if info.ID == m.cfg.Agent.SessionID() {
+			m.addNotice("already on this session")
+			return nil
+		}
 		sess, err := session.Open(info.Path, m.cfg.Cwd)
 		if err != nil {
 			m.addError(err.Error())
@@ -377,7 +422,13 @@ func (m *Model) cmdResume(string) tea.Cmd {
 				if name == "" {
 					return m.cmdResume("")
 				}
-				if err := session.SetName(info.Path, name); err != nil {
+				var err error
+				if info.ID == m.cfg.Agent.SessionID() {
+					err = m.cfg.Agent.SetSessionName(name)
+				} else {
+					err = session.SetName(info.Path, name)
+				}
+				if err != nil {
 					m.addError("rename: " + err.Error())
 					return nil
 				}
@@ -532,8 +583,7 @@ type forkSummaryDoneMsg struct {
 }
 
 func (m *Model) cmdFork(args string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	fields := strings.Fields(args)
@@ -591,12 +641,7 @@ func (m *Model) startForkSummary(entry, note string) tea.Cmd {
 }
 
 func (m *Model) cmdCompact(note string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
-		return nil
-	}
-	if m.hasRunningShell() {
-		m.addWarn("shell 命令还在运行，请稍候")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	m.status = "compacting"
@@ -614,6 +659,9 @@ func (m *Model) cmdMCP(args string) tea.Cmd {
 	}
 	if len(fields) != 0 {
 		m.addWarn("用法：/mcp [list | enable <服务> | disable <服务>]")
+		return nil
+	}
+	if m.rejectBusy() {
 		return nil
 	}
 	servers := m.cfg.MCP.Servers()
@@ -634,9 +682,10 @@ func (m *Model) cmdMCP(args string) tea.Cmd {
 }
 
 func (m *Model) setMCPEnabled(name string, enabled bool) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断后再切换服务")
-	} else if m.cfg.SetMCPEnabled == nil {
+	if m.rejectBusy() {
+		return nil
+	}
+	if m.cfg.SetMCPEnabled == nil {
 		m.addWarn("MCP 未启用")
 	} else if err := m.cfg.SetMCPEnabled(name, enabled); err != nil {
 		m.addError(err.Error())
@@ -666,8 +715,7 @@ func (m *Model) cmdSkills(string) tea.Cmd {
 }
 
 func (m *Model) cmdReload(string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断后再重载")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	if m.cfg.Reload == nil {
@@ -720,6 +768,9 @@ func (m *Model) applyReload(result ReloadResult) {
 }
 
 func (m *Model) cmdName(args string) tea.Cmd {
+	if m.rejectBusy() {
+		return nil
+	}
 	if args == "" {
 		name := m.cfg.Agent.SessionName()
 		if name == "" {
@@ -747,8 +798,7 @@ func (m *Model) cmdCopy(string) tea.Cmd {
 }
 
 func (m *Model) cmdSettings(string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() {
 		return nil
 	}
 	m.openSettings()
@@ -766,11 +816,11 @@ func (m *Model) cmdHotkeys(string) tea.Cmd {
 }
 
 func (m *Model) cmdExport(args string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
-	src := m.cfg.Agent.SessionPath()
+	// SessionInfo 会等待运行中的回合完全收尾，避免和中断消息的落盘交叉。
+	_, src, _ := m.cfg.Agent.SessionInfo()
 	if src == "" {
 		m.addWarn("no session to export")
 		return nil
@@ -820,8 +870,7 @@ func shortExportID(id string) string {
 }
 
 func (m *Model) cmdImport(args string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	path := strings.TrimSpace(args)
@@ -873,8 +922,7 @@ func (m *Model) finishImport(path string, mode session.ImportMode) tea.Cmd {
 }
 
 func (m *Model) cmdClone(string) tea.Cmd {
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
+	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
 	entries := m.cfg.Agent.PathEntries()

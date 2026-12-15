@@ -56,13 +56,20 @@ func (m *Model) dequeue() {
 }
 
 func (m *Model) cycleModel(delta int) tea.Cmd {
+	if m.rejectBusy() {
+		return nil
+	}
 	if len(m.cfg.Models) == 0 {
 		m.addWarn("no models")
 		return nil
 	}
 	current := -1
+	selector := m.cfg.Model
+	if m.cfg.Provider != "" {
+		selector = m.cfg.Provider + "/" + m.cfg.Model
+	}
 	for i, choice := range m.cfg.Models {
-		if choice.ID == m.cfg.Model || choice.Selector == m.cfg.Model {
+		if choice.Selector == selector || (m.cfg.Provider == "" && choice.ID == m.cfg.Model) {
 			current = i
 			break
 		}
@@ -77,6 +84,9 @@ func (m *Model) cycleModel(delta int) tea.Cmd {
 }
 
 func (m *Model) cycleThinking() tea.Cmd {
+	if m.rejectBusy() {
+		return nil
+	}
 	levels := m.cfg.Agent.AvailableThinkingLevels()
 	if len(levels) == 0 {
 		return nil

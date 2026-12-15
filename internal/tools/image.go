@@ -21,7 +21,10 @@ const (
 	MaxImageDimension = 2000
 	MaxImageBase64    = 4718592 // 4.5 MiB，base64 之后的长度
 	MaxImageFileBytes = 32 * 1024 * 1024
-	MaxImagePixels    = 12000
+	// MaxImageSide 限制源图任一边长，MaxImagePixels 限制源图总像素数，
+	// 防止压缩图片在解码阶段展开成几百 MB 的内存。
+	MaxImageSide   = 12000
+	MaxImagePixels = 50_000_000
 )
 
 var pngSignature = []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
@@ -59,6 +62,16 @@ func detectImageMimeType(head []byte) string {
 	return ""
 }
 
+func validateImageDimensions(width, height int) error {
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("invalid image dimensions %dx%d", width, height)
+	}
+	if width > MaxImageSide || height > MaxImageSide || int64(width)*int64(height) > MaxImagePixels {
+		return fmt.Errorf("image is %dx%d, exceeds %dpx side or %d pixel limit", width, height, MaxImageSide, MaxImagePixels)
+	}
+	return nil
+}
+
 func processImage(data []byte, mimeType string) (*processedImage, error) {
 	if len(data) > MaxImageFileBytes {
 		return nil, fmt.Errorf("image is %s, exceeds %s limit", formatSize(len(data)), formatSize(MaxImageFileBytes))
@@ -67,8 +80,8 @@ func processImage(data []byte, mimeType string) (*processedImage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode image header: %w", err)
 	}
-	if cfg.Width > MaxImagePixels || cfg.Height > MaxImagePixels {
-		return nil, fmt.Errorf("image is %dx%d, exceeds %dpx limit", cfg.Width, cfg.Height, MaxImagePixels)
+	if err := validateImageDimensions(cfg.Width, cfg.Height); err != nil {
+		return nil, err
 	}
 
 	animatedPNG := mimeType == "image/png" && isAnimatedPNG(data)

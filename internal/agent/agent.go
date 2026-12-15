@@ -102,7 +102,12 @@ type Agent struct {
 	runMu sync.Mutex
 
 	// Emit 接收运行事件。工具进度来自并行工具 goroutine，实现必须保证并发安全。
+	// 使用 SetEmit 更新；RunMessage 会在开始时快照回调，避免旧运行的事件
+	// 被发送到新运行的 UI 通道。
 	Emit func(Event)
+
+	emitMu  sync.RWMutex
+	runEmit func(Event)
 
 	// usage / lastInput 由底栏在 TUI goroutine 读取，写入发生在 agent goroutine，
 	// 因此统一用 statsMu 保护。
@@ -130,6 +135,8 @@ func New(provider ai.Provider, registry *tools.Registry, system string, maxToken
 }
 
 func (a *Agent) ConfigureRetry(cfg Retry) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	a.retryAttempts = cfg.Attempts
 	a.retryBase = cfg.Base
 	a.retryMax = cfg.Max
@@ -148,6 +155,12 @@ func (a *Agent) ConfigureRetry(cfg Retry) {
 // 等级不可用时退回默认值；没有 map 时默认 "on"（显示模型自带的思考）。
 // 只有 map 里存在非空映射的等级才算可用，避免选择 "off" 后不发字段却显示已关闭。
 func (a *Agent) ConfigureThinking(level string, levelMap map[string]*string) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	a.configureThinkingLocked(level, levelMap)
+}
+
+func (a *Agent) configureThinkingLocked(level string, levelMap map[string]*string) {
 	a.thinkingLevels = make(map[string]string, len(levelMap))
 	for name, value := range levelMap {
 		if value != nil && *value != "" {
@@ -181,6 +194,8 @@ func (a *Agent) AvailableThinkingLevels() []string {
 }
 
 func (a *Agent) SetThinkingLevel(level string) error {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if !a.thinkingAvailable(level) {
 		return fmt.Errorf("thinking level %q is not available; choose %s", level, strings.Join(a.AvailableThinkingLevels(), ", "))
 	}
@@ -217,6 +232,8 @@ func (a *Agent) reasoningEffort() string {
 }
 
 func (a *Agent) ConfigureCompaction(cfg Compaction) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	a.compactEnabled = cfg.Enabled
 	a.autoCompact = cfg.Enabled
 	a.contextWindow = cfg.ContextWindow
@@ -234,6 +251,8 @@ func (a *Agent) ConfigureCompaction(cfg Compaction) {
 }
 
 func (a *Agent) AttachSession(sess Session) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	a.clearQueue()
 	if a.sess != nil && (sess == nil || a.sess.ID() != sess.ID()) {
 		_ = a.sess.Close()
@@ -261,11 +280,9 @@ func (a *Agent) AttachSession(sess Session) {
 }
 
 // UpdateTools changes live tool sessions, declarations and their prompt together.
-// A cancelled turn may still be finishing a tool call after the UI returns to idle.
+// It waits for any in-flight turn to finish before applying the update.
 func (a *Agent) UpdateTools(update func() (*tools.Registry, string, error)) error {
-	if !a.runMu.TryLock() {
-		return errors.New("wait for the current turn to finish before changing tools")
-	}
+	a.runMu.Lock()
 	defer a.runMu.Unlock()
 	registry, system, err := update()
 	if err == nil {
@@ -298,6 +315,8 @@ func (a *Agent) SessionLabel() string {
 }
 
 func (a *Agent) SetSessionName(name string) error {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess == nil {
 		return errors.New("no session")
 	}
@@ -327,6 +346,8 @@ func (a *Agent) SessionPath() string {
 
 // PathEntries 返回当前活跃分支（从根到 leaf）的条目。
 func (a *Agent) PathEntries() []session.Entry {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess == nil {
 		return nil
 	}
@@ -334,6 +355,8 @@ func (a *Agent) PathEntries() []session.Entry {
 }
 
 func (a *Agent) Close() error {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess != nil {
 		return a.sess.Close()
 	}
@@ -341,7 +364,9 @@ func (a *Agent) Close() error {
 }
 
 func (a *Agent) SetModel(provider ai.Provider, model ModelConfig, thinkingLevel string) error {
-	a.ApplyModel(provider, model, thinkingLevel)
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	a.applyModelLocked(provider, model, thinkingLevel)
 	// 换模型不改变历史；保留已有的上下文估算，底栏按新窗口重新算百分比。
 	if a.sess != nil {
 		return a.sess.AppendModelChange(model.Provider, model.ID)
@@ -351,16 +376,24 @@ func (a *Agent) SetModel(provider ai.Provider, model ModelConfig, thinkingLevel 
 
 // ApplyModel 更新模型参数但不写会话事件，供 /reload 按最新配置刷新当前模型。
 func (a *Agent) ApplyModel(provider ai.Provider, model ModelConfig, thinkingLevel string) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	a.applyModelLocked(provider, model, thinkingLevel)
+}
+
+func (a *Agent) applyModelLocked(provider ai.Provider, model ModelConfig, thinkingLevel string) {
 	a.provider = provider
 	a.maxTokens = model.MaxTokens
 	a.contextWindow = model.ContextWindow
-	a.ConfigureThinking(thinkingLevel, model.ThinkingLevelMap)
+	a.configureThinkingLocked(thinkingLevel, model.ThinkingLevelMap)
 	a.setLastInput(0)
 	a.lastRequestLen = 0
 }
 
 // ConfigureTurns 更新单回合最大模型调用次数。
 func (a *Agent) ConfigureTurns(maxTurns int) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if maxTurns <= 0 {
 		maxTurns = 100
 	}
@@ -368,6 +401,12 @@ func (a *Agent) ConfigureTurns(maxTurns int) {
 }
 
 func (a *Agent) Fork(entryID string) error {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.forkLocked(entryID)
+}
+
+func (a *Agent) forkLocked(entryID string) error {
 	if a.sess == nil {
 		return fmt.Errorf("no session")
 	}
@@ -383,6 +422,12 @@ func (a *Agent) Fork(entryID string) error {
 
 // ResetLeaf 把 leaf 移到所有条目之前，下一条消息将成为新的根。
 func (a *Agent) ResetLeaf() {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	a.resetLeafLocked()
+}
+
+func (a *Agent) resetLeafLocked() {
 	if a.sess == nil {
 		return
 	}
@@ -396,6 +441,12 @@ func (a *Agent) ResetLeaf() {
 // ForkBefore 把 leaf 移到目标条目的父节点；目标为根时移到所有条目之前。
 // 用于把用户消息放回输入框：原用户消息不再留在活跃路径里。
 func (a *Agent) ForkBefore(entryID string) error {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.forkBeforeLocked(entryID)
+}
+
+func (a *Agent) forkBeforeLocked(entryID string) error {
 	if a.sess == nil {
 		return fmt.Errorf("no session")
 	}
@@ -404,16 +455,18 @@ func (a *Agent) ForkBefore(entryID string) error {
 			continue
 		}
 		if entry.ParentID == nil || *entry.ParentID == "" {
-			a.ResetLeaf()
+			a.resetLeafLocked()
 			return nil
 		}
-		return a.Fork(*entry.ParentID)
+		return a.forkLocked(*entry.ParentID)
 	}
 	return fmt.Errorf("entry %q not found", entryID)
 }
 
 // ForkSummary 把即将离开的分支压缩成 branch_summary 条目，再切到目标条目。
 func (a *Agent) ForkSummary(ctx context.Context, entryID, note string) (string, error) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess == nil {
 		return "", fmt.Errorf("no session")
 	}
@@ -440,6 +493,8 @@ func (a *Agent) ForkSummary(ctx context.Context, entryID, note string) (string, 
 // ForkBeforeSummary 与 ForkSummary 类似，但把 leaf 移到目标条目的父节点。
 // 用于从树里回退到一条用户消息：摘要挂在目标之前，原文随后放回输入框。
 func (a *Agent) ForkBeforeSummary(ctx context.Context, entryID, note string) (string, error) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess == nil {
 		return "", fmt.Errorf("no session")
 	}
@@ -464,7 +519,7 @@ func (a *Agent) ForkBeforeSummary(ctx context.Context, entryID, note string) (st
 	if err != nil {
 		return "", err
 	}
-	if err := a.ForkBefore(entryID); err != nil {
+	if err := a.forkBeforeLocked(entryID); err != nil {
 		return "", err
 	}
 	if summary != "" {
@@ -489,6 +544,8 @@ func (a *Agent) summarizeBranch(ctx context.Context, entries []session.Entry, no
 
 // AppendLabel 给指定条目打标签；空标签表示清除。标签是普通树节点，不进入模型上下文。
 func (a *Agent) AppendLabel(targetID, label string) error {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess == nil {
 		return fmt.Errorf("no session")
 	}
@@ -496,6 +553,8 @@ func (a *Agent) AppendLabel(targetID, label string) error {
 }
 
 func (a *Agent) Tree() ([]session.Entry, string) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess == nil {
 		return nil, ""
 	}
@@ -575,6 +634,8 @@ func (a *Agent) refreshContextTokens() {
 }
 
 func (a *Agent) SessionInfo() (label, path string, messages int) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	if a.sess == nil {
 		return "none", "", 0
 	}
@@ -582,6 +643,8 @@ func (a *Agent) SessionInfo() (label, path string, messages int) {
 }
 
 func (a *Agent) Reset() error {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	a.clearQueue()
 	a.history = nil
 	a.setLastInput(0)
@@ -599,6 +662,12 @@ func (a *Agent) Reset() error {
 }
 
 func (a *Agent) Compact(ctx context.Context, note string) (CompactResult, error) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	return a.compactLocked(ctx, note)
+}
+
+func (a *Agent) compactLocked(ctx context.Context, note string) (CompactResult, error) {
 	if a.sess == nil {
 		return CompactResult{}, fmt.Errorf("no session")
 	}
@@ -627,12 +696,39 @@ func (a *Agent) Compact(ctx context.Context, note string) (CompactResult, error)
 }
 
 func (a *Agent) Messages() []ai.Message {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
 	return append([]ai.Message(nil), a.history...)
 }
 
+// SetEmit 并发安全地设置事件回调。
+func (a *Agent) SetEmit(fn func(Event)) {
+	a.emitMu.Lock()
+	a.Emit = fn
+	a.emitMu.Unlock()
+}
+
+func (a *Agent) beginRunEmit() {
+	a.emitMu.Lock()
+	a.runEmit = a.Emit
+	a.emitMu.Unlock()
+}
+
+func (a *Agent) endRunEmit() {
+	a.emitMu.Lock()
+	a.runEmit = nil
+	a.emitMu.Unlock()
+}
+
 func (a *Agent) emit(event Event) {
-	if a.Emit != nil {
-		a.Emit(event)
+	a.emitMu.RLock()
+	fn := a.runEmit
+	if fn == nil {
+		fn = a.Emit
+	}
+	a.emitMu.RUnlock()
+	if fn != nil {
+		fn(event)
 	}
 }
 
@@ -648,6 +744,8 @@ const interruptNotice = "<user_interrupt>用户取消了本次回答，请等待
 func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Message, err error) {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
+	a.beginRunEmit()
+	defer a.endRunEmit()
 	a.emit(AgentStart{})
 	defer func() {
 		if ctx.Err() != nil {
@@ -692,7 +790,7 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 		reply, chatErr := a.chat(ctx, req)
 		if chatErr != nil && !compacted && ai.IsContextOverflow(chatErr) && a.sess != nil {
 			a.emit(Notice{Text: "context overflow: compacting and retrying"})
-			if result, err := a.Compact(ctx, "context overflow"); err == nil && result.Compacted {
+			if result, err := a.compactLocked(ctx, "context overflow"); err == nil && result.Compacted {
 				compacted = true
 				continue
 			}

@@ -78,6 +78,23 @@ func (r *Runtime) refreshTools() {
 	}
 }
 
+// SetImages 更新模型是否接受图片输入，并重建现有工具适配器的图片处理行为。
+// 不需要重连 MCP 服务器。
+func (r *Runtime) SetImages(images bool) {
+	if r == nil || r.images == images {
+		return
+	}
+	r.images = images
+	used := map[string]bool{}
+	for _, s := range r.servers {
+		if s.session == nil {
+			continue
+		}
+		s.tools = serverTools(s, images, used)
+	}
+	r.refreshTools()
+}
+
 func (s *server) connect(ctx context.Context, cwd, version string) error {
 	ctx, cancel := context.WithTimeout(ctx, s.config.timeout())
 	defer cancel()

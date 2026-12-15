@@ -189,11 +189,7 @@ func CloneFrom(home, cwd, src string) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	leaf := ""
-	if len(entries) > 0 {
-		leaf = entries[len(entries)-1].ID
-	}
-	return writeClone(home, cwd, header, PathEntriesPublic(entries, leaf))
+	return writeClone(home, cwd, header, PathEntriesPublic(entries, effectiveLeaf(entries)))
 }
 
 // CloneEntries 用给定的条目列表创建新会话，供调用方传入当前活跃路径，

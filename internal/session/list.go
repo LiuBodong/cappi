@@ -59,7 +59,7 @@ func SetName(path, name string) error {
 		return err
 	}
 	_ = header
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0)
 	if err != nil {
 		return err
 	}
@@ -68,9 +68,11 @@ func SetName(path, name string) error {
 		return fmt.Errorf("session is already open: %s", path)
 	}
 	defer syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	if err := ensureTrailingNewline(file); err != nil {
+		return err
+	}
 	var parent *string
-	if len(entries) > 0 {
-		id := entries[len(entries)-1].ID
+	if id := effectiveLeaf(entries); id != "" {
 		parent = &id
 	}
 	entry := Entry{
