@@ -131,8 +131,37 @@ func TestDoubleClickOutsideWindowDoesNotSelectWord(t *testing.T) {
 	_, _ = m.Update(tea.MouseReleaseMsg{X: 2, Y: y, Button: tea.MouseLeft})
 	m.lastClickAt = m.lastClickAt.Add(-time.Second)
 	_, _ = m.Update(tea.MouseClickMsg{X: 2, Y: y, Button: tea.MouseLeft})
-	// 超出双击窗口：不选词，只保留单击位置（光标下的单个字符）。
-	if got := m.selectedText(); got != "p" {
-		t.Fatalf("selected = %q, want p", got)
+	// 超出双击窗口：不选词，也不进入选区高亮。
+	if m.selection.active {
+		t.Fatal("single click should not activate selection")
+	}
+	if got := m.selectedText(); got != "" {
+		t.Fatalf("selected = %q, want empty", got)
+	}
+}
+
+func TestSingleClickDoesNotHighlight(t *testing.T) {
+	m, start := selectionModel(t)
+	row := -1
+	for i, visual := range m.visualRows() {
+		if visual.line == start && visual.startRune == 0 {
+			row = i
+			break
+		}
+	}
+	if row < 0 {
+		t.Fatal("visual row not found")
+	}
+	y := row - m.viewport.YOffset() + 1
+	_, _ = m.Update(tea.MouseClickMsg{X: 2, Y: y, Button: tea.MouseLeft})
+	if m.selection.active {
+		t.Fatal("single click should not activate selection")
+	}
+	if strings.Contains(m.viewport.View(), reverseOn) {
+		t.Fatal("single click should not render reverse highlight")
+	}
+	_, _ = m.Update(tea.MouseReleaseMsg{X: 2, Y: y, Button: tea.MouseLeft})
+	if m.selection.active || m.selection.dragging {
+		t.Fatal("single click should leave no selection state")
 	}
 }

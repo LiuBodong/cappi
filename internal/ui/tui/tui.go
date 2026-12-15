@@ -111,6 +111,7 @@ type Model struct {
 	prompt       *promptState
 	search       searchState
 	selection    selectionState
+	editorSel    editorSelectionState
 	lastClickAt  time.Time
 	lastClickX   int
 	lastClickY   int
@@ -247,7 +248,8 @@ func newModel(cfg Config) *Model {
 }
 
 func (m *Model) applyEditorTheme() {
-	m.editor.Prompt = m.theme.Accent.Render("› ")
+	// 提示符保持纯文本，颜色交给 Prompt 样式；textarea 用不带 ANSI 的文本计算提示符宽度。
+	m.editor.Prompt = "› "
 	styles := textarea.DefaultStyles(m.theme.Dark)
 	// 默认样式会给光标行铺一层整行背景（深色 0 / 浅色 255），
 	// 在终端里看起来就是一个黑灰色输入框，这里清掉并改用主题前景色。
@@ -255,6 +257,9 @@ func (m *Model) applyEditorTheme() {
 	styles.Blurred.CursorLine = lipgloss.NewStyle()
 	styles.Focused.Text = m.theme.Text
 	styles.Focused.Prompt = m.theme.Accent
+	styles.Blurred.Prompt = m.theme.Accent
+	styles.Focused.Selection = lipgloss.NewStyle().Reverse(true)
+	styles.Blurred.Selection = lipgloss.NewStyle().Reverse(true)
 	styles.Focused.Placeholder = m.theme.Dim
 	styles.Focused.EndOfBuffer = lipgloss.NewStyle()
 	styles.Blurred.Text = m.theme.Muted
@@ -1659,12 +1664,8 @@ func (m *Model) editorCursor(prefixLines, editorLine int) *tea.Cursor {
 	return cursor
 }
 
-// editorPanel 返回面板行，以及编辑器首行在面板行里的下标（含顶边框）。
-func (m *Model) editorPanel() ([]string, int) {
-	width := m.width
-	if width <= 0 {
-		width = 80
-	}
+// editorAboveContent 返回输入框上方出现在同一面板里的行。
+func (m *Model) editorAboveContent() []string {
 	var content []string
 	if m.search.active {
 		content = append(content, m.searchView())
@@ -1682,6 +1683,16 @@ func (m *Model) editorPanel() ([]string, int) {
 	} else if view := m.paletteView(); view != "" {
 		content = append(content, strings.Split(view, "\n")...)
 	}
+	return content
+}
+
+// editorPanel 返回面板行，以及编辑器首行在面板行里的下标（含顶边框）。
+func (m *Model) editorPanel() ([]string, int) {
+	width := m.width
+	if width <= 0 {
+		width = 80
+	}
+	content := m.editorAboveContent()
 	editorLine := len(content)
 	content = append(content, strings.Split(m.editor.View(), "\n")...)
 	title := ""

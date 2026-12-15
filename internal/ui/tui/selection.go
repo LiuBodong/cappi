@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -14,6 +15,18 @@ import (
 type textPos struct {
 	Line int
 	Rune int
+}
+
+// editorSelectionState 记录输入框里的鼠标手势；具体选区保存在 textarea 自身。
+type editorSelectionState struct {
+	dragging  bool
+	moved     bool
+	word      bool
+	anchor    textarea.Position
+	coords    map[textarea.Position][2]int
+	wordRow   int
+	wordStart int
+	wordEnd   int
 }
 
 type selectionState struct {
@@ -47,6 +60,11 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 			return tea.SetClipboard(text)
 		}
 	}
+	if m.tree == nil {
+		if x, y, ok := m.editorClickPoint(msg.X, msg.Y); ok {
+			return m.handleEditorClick(msg, x, y)
+		}
+	}
 	pos, ok := m.positionAt(msg.X, msg.Y)
 	if !ok {
 		return nil
@@ -66,7 +84,6 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 		}
 	}
 	m.selection = selectionState{
-		active:   true,
 		dragging: true,
 		anchor:   pos,
 		focus:    pos,
@@ -91,6 +108,239 @@ func (m *Model) isDoubleClick(x, y int) bool {
 		m.lastClickAt = time.Time{}
 	}
 	return double
+}
+
+// editorOrigin 返回输入框在整屏中的位置与可见尺寸。
+func (m *Model) editorOrigin() (x, y, width, height int) {
+	headerRows := 0
+	if m.ui.Header {
+		headerRows = 1
+	}
+	x = 2
+	y = headerRows + m.viewport.Height() + 1 + len(m.editorAboveContent())
+	width = m.contentWidth()
+	height = m.editor.Height()
+	if height < 1 {
+		height = 1
+	}
+	return x, y, width, height
+}
+
+// editorClickPoint 把屏幕坐标换成输入框内的相对坐标，要求落在输入框文本区域内。
+func (m *Model) editorClickPoint(x, y int) (int, int, bool) {
+	ox, oy, width, height := m.editorOrigin()
+	if y < oy || y >= oy+height || x < ox || x >= ox+width {
+		return 0, 0, false
+	}
+	return x - ox, y - oy, true
+}
+
+// editorDragPoint 把屏幕坐标换成输入框内的相对坐标，拖出边界时贴到最近的行列。
+func (m *Model) editorDragPoint(x, y int) (int, int, bool) {
+	ox, oy, width, height := m.editorOrigin()
+	if width <= 0 || height <= 0 {
+		return 0, 0, false
+	}
+	rx, ry := x-ox, y-oy
+	if rx < 0 {
+		rx = 0
+	} else if rx >= width {
+		rx = width - 1
+	}
+	if ry < 0 {
+		ry = 0
+	} else if ry >= height {
+		ry = height - 1
+	}
+	return rx, ry, true
+}
+
+func (m *Model) handleEditorClick(msg tea.MouseClickMsg, x, y int) tea.Cmd {
+	pos := m.editor.PositionAt(x, y)
+	if m.isDoubleClick(msg.X, msg.Y) {
+		if start, end, hit := m.editorWordRange(pos); hit {
+			coords := m.editorCoordMap()
+			if m.editorSelectRange(
+				coords,
+				textarea.Position{Row: pos.Row, Col: start},
+				textarea.Position{Row: pos.Row, Col: end},
+			) {
+				m.editorSel = editorSelectionState{
+					dragging:  true,
+					moved:     true,
+					word:      true,
+					anchor:    textarea.Position{Row: pos.Row, Col: start},
+					coords:    coords,
+					wordRow:   pos.Row,
+					wordStart: start,
+					wordEnd:   end,
+				}
+				return nil
+			}
+		}
+	}
+	m.editor.BeginSelection(x, y)
+	m.editorSel = editorSelectionState{
+		dragging: true,
+		anchor:   pos,
+	}
+	return nil
+}
+
+// editorWordRange 返回输入框逻辑位置所在单词的 rune 区间 [start, end)。
+func (m *Model) editorWordRange(pos textarea.Position) (int, int, bool) {
+	lines := strings.Split(m.editor.Value(), "\n")
+	if pos.Row < 0 || pos.Row >= len(lines) {
+		return 0, 0, false
+	}
+	runes := []rune(lines[pos.Row])
+	if pos.Col < 0 || pos.Col >= len(runes) || !isWordRune(runes[pos.Col]) {
+		return 0, 0, false
+	}
+	start := pos.Col
+	for start > 0 && isWordRune(runes[start-1]) {
+		start--
+	}
+	end := pos.Col + 1
+	for end < len(runes) && isWordRune(runes[end]) {
+		end++
+	}
+	return start, end, true
+}
+
+func editorPosBefore(a, b textarea.Position) bool {
+	if a.Row != b.Row {
+		return a.Row < b.Row
+	}
+	return a.Col < b.Col
+}
+
+func editorPosEqual(a, b textarea.Position) bool {
+	return a.Row == b.Row && a.Col == b.Col
+}
+
+// editorCoordMap 记录输入框可见区域内每个逻辑位置对应的坐标，
+// 一次鼠标手势只构建一次，避免拖选时反复扫描换算。
+func (m *Model) editorCoordMap() map[textarea.Position][2]int {
+	width := m.contentWidth()
+	height := m.editor.Height()
+	if height < 1 {
+		height = 1
+	}
+	coords := make(map[textarea.Position][2]int, height*(width+1))
+	for y := 0; y < height; y++ {
+		for x := 0; x <= width; x++ {
+			pos := m.editor.PositionAt(x, y)
+			if _, ok := coords[pos]; !ok {
+				coords[pos] = [2]int{x, y}
+			}
+		}
+	}
+	return coords
+}
+
+// editorSelectRange 按 textarea 的半开区间 [start, end) 设置选区。
+func (m *Model) editorSelectRange(coords map[textarea.Position][2]int, start, end textarea.Position) bool {
+	s, ok := coords[start]
+	if !ok {
+		return false
+	}
+	e, ok := coords[end]
+	if !ok {
+		return false
+	}
+	m.editor.BeginSelection(s[0], s[1])
+	m.editor.ExtendSelection(e[0], e[1])
+	return true
+}
+
+// editorGraphemeEnd 返回位置所在 grapheme 之后的下一个插入点。
+func (m *Model) editorGraphemeEnd(pos textarea.Position) textarea.Position {
+	lines := strings.Split(m.editor.Value(), "\n")
+	if pos.Row < 0 || pos.Row >= len(lines) {
+		return pos
+	}
+	runes := []rune(lines[pos.Row])
+	if pos.Col < 0 || pos.Col >= len(runes) {
+		return pos
+	}
+	cluster, _ := ansi.FirstGraphemeCluster(string(runes[pos.Col:]), ansi.GraphemeWidth)
+	if cluster == "" {
+		return pos
+	}
+	return textarea.Position{Row: pos.Row, Col: pos.Col + utf8.RuneCountInString(cluster)}
+}
+
+// editorSelectInclusive 选中 anchor 与 focus 覆盖的字符，两端字符都包含。
+// 两端相同且 single 为 false 时只收起选区。
+func (m *Model) editorSelectInclusive(coords map[textarea.Position][2]int, anchor, focus textarea.Position, single bool) bool {
+	if editorPosBefore(focus, anchor) {
+		anchor, focus = focus, anchor
+	}
+	end := focus
+	if editorPosBefore(anchor, focus) || single {
+		end = m.editorGraphemeEnd(focus)
+	}
+	return m.editorSelectRange(coords, anchor, end)
+}
+
+func (m *Model) editorSelectionCoords() map[textarea.Position][2]int {
+	if m.editorSel.coords == nil {
+		m.editorSel.coords = m.editorCoordMap()
+	}
+	return m.editorSel.coords
+}
+
+func (m *Model) handleEditorMotion(msg tea.MouseMotionMsg) tea.Cmd {
+	x, y, ok := m.editorDragPoint(msg.X, msg.Y)
+	if !ok {
+		return nil
+	}
+	pos := m.editor.PositionAt(x, y)
+	if m.editorSel.word {
+		// 双击后在词内轻微抖动不应改变词边界。
+		if pos.Row == m.editorSel.wordRow && pos.Col >= m.editorSel.wordStart && pos.Col < m.editorSel.wordEnd {
+			return nil
+		}
+		m.editorSel.word = false
+	}
+	if editorPosEqual(pos, m.editorSel.anchor) && !m.editorSel.moved {
+		return nil
+	}
+	if !editorPosEqual(pos, m.editorSel.anchor) {
+		m.editorSel.moved = true
+	}
+	m.editorSelectInclusive(m.editorSelectionCoords(), m.editorSel.anchor, pos, m.editorSel.moved)
+	return nil
+}
+
+func (m *Model) handleEditorRelease(msg tea.MouseReleaseMsg) tea.Cmd {
+	if !m.editorSel.word {
+		if x, y, ok := m.editorDragPoint(msg.X, msg.Y); ok {
+			pos := m.editor.PositionAt(x, y)
+			if !editorPosEqual(pos, m.editorSel.anchor) {
+				m.editorSel.moved = true
+			}
+			if m.editorSel.moved {
+				m.editorSelectInclusive(m.editorSelectionCoords(), m.editorSel.anchor, pos, true)
+			}
+		}
+	}
+	m.editor.EndSelection()
+	if !m.editorSel.moved {
+		m.editor.ClearSelection()
+		m.editorSel = editorSelectionState{}
+		return nil
+	}
+	text := m.editor.SelectedText()
+	m.editor.ClearSelection()
+	m.editorSel = editorSelectionState{}
+	if strings.TrimSpace(text) == "" {
+		m.addWarn("没有选中文本")
+		return nil
+	}
+	m.addSuccess(fmt.Sprintf("copied %d characters", utf8.RuneCountInString(text)))
+	return tea.SetClipboard(text)
 }
 
 // wordRangeAt 返回 pos 所在单词的 rune 区间 [start, end)。
@@ -119,6 +369,9 @@ func isWordRune(r rune) bool {
 }
 
 func (m *Model) handleMouseMotion(msg tea.MouseMotionMsg) tea.Cmd {
+	if m.editorSel.dragging {
+		return m.handleEditorMotion(msg)
+	}
 	if !m.selection.dragging {
 		return nil
 	}
@@ -150,13 +403,19 @@ func (m *Model) handleMouseMotion(msg tea.MouseMotionMsg) tea.Cmd {
 	}
 	if selectionMoved(m.selection.anchor, pos) {
 		m.selection.moved = true
+		m.selection.active = true
 	}
 	m.selection.focus = pos
-	m.refreshViewport()
+	if m.selection.active {
+		m.refreshViewport()
+	}
 	return nil
 }
 
 func (m *Model) handleMouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
+	if m.editorSel.dragging {
+		return m.handleEditorRelease(msg)
+	}
 	if !m.selection.dragging {
 		return nil
 	}
@@ -164,6 +423,7 @@ func (m *Model) handleMouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
 		if pos, ok := m.positionAt(msg.X, msg.Y); ok {
 			if selectionMoved(m.selection.anchor, pos) {
 				m.selection.moved = true
+				m.selection.active = true
 			}
 			m.selection.focus = pos
 		}
