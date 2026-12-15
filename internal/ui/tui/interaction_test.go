@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"charm.land/bubbletea/v2"
@@ -21,9 +22,14 @@ import (
 
 type blockingProvider struct {
 	release chan struct{}
+	started chan struct{}
+	once    sync.Once
 }
 
 func (p *blockingProvider) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta)) (ai.Message, error) {
+	if p.started != nil {
+		p.once.Do(func() { close(p.started) })
+	}
 	select {
 	case <-p.release:
 	case <-ctx.Done():
@@ -33,7 +39,7 @@ func (p *blockingProvider) Chat(ctx context.Context, req ai.Request, onDelta fun
 }
 
 func TestEnterQueuesSteeringWhileRunning(t *testing.T) {
-	provider := &blockingProvider{release: make(chan struct{})}
+	provider := &blockingProvider{release: make(chan struct{}), started: make(chan struct{})}
 	ag := agent.New(provider, tools.NewRegistry(), "", 1024, 10)
 	ag.AttachSession(session.NewMemory())
 	m := testModel(t, Config{Agent: ag, Cwd: "/tmp", Model: "fake"})
@@ -44,6 +50,7 @@ func TestEnterQueuesSteeringWhileRunning(t *testing.T) {
 		t.Fatal("expected running")
 	}
 	_ = cmd
+	<-provider.started
 
 	m.editor.SetValue("please adjust")
 	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})

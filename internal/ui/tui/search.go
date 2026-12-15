@@ -20,11 +20,13 @@ func (m *Model) openSearch() {
 	m.search = searchState{active: true, index: -1}
 	m.recomputeSearch()
 	m.layout()
+	m.refreshViewport()
 }
 
 func (m *Model) closeSearch() {
 	m.search = searchState{}
 	m.layout()
+	m.refreshViewport()
 }
 
 // contentLines 返回转写区文本行。已定稿内容缓存在 historyLines，
@@ -105,11 +107,13 @@ func (m *Model) handleSearchKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.recomputeSearch()
 		m.gotoSearchMatch()
 		m.layout()
+		m.refreshViewport()
 		return nil
 	case "ctrl+u":
 		m.search.query = ""
 		m.recomputeSearch()
 		m.layout()
+		m.refreshViewport()
 		return nil
 	}
 	if text := msg.Key().Text; text != "" {
@@ -117,6 +121,7 @@ func (m *Model) handleSearchKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.recomputeSearch()
 		m.gotoSearchMatch()
 		m.layout()
+		m.refreshViewport()
 	}
 	return nil
 }

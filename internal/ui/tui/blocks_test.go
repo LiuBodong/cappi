@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -275,6 +276,55 @@ func TestThinkingStreamHasNoBlankLines(t *testing.T) {
 	}
 	if maxBlank > 1 {
 		t.Fatalf("transcript has %d consecutive blank lines", maxBlank)
+	}
+}
+
+func TestInterruptFinishesRunningToolBlock(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.running = true
+	canceled := false
+	m.cancel = func() { canceled = true }
+	m.handleAgentEvent(agent.ToolStart{Call: ai.ToolCall{ID: "c1", Name: "bash", Arguments: json.RawMessage(`{"command":"sleep 5"}`)}})
+
+	m.interrupt()
+
+	if !canceled {
+		t.Fatal("cancel func was not called")
+	}
+	var tool *block
+	for _, blk := range m.blocks {
+		if blk.kind == blockTool {
+			tool = blk
+		}
+	}
+	if tool == nil || !tool.toolDone || !tool.toolErr || tool.toolOutput != canceledText {
+		t.Fatalf("canceled tool block = %+v", tool)
+	}
+	if m.toolRunning() {
+		t.Fatal("no tool block should remain running after interrupt")
+	}
+	view := stripANSI(m.historyBuf)
+	if strings.Contains(view, "Running") || !strings.Contains(view, canceledText) {
+		t.Fatalf("transcript still shows running tool:\n%s", view)
+	}
+}
+
+func TestCanceledTurnDoneFinishesRunningToolBlock(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.running = true
+	m.handleAgentEvent(agent.ToolStart{Call: ai.ToolCall{ID: "c1", Name: "bash", Arguments: json.RawMessage(`{"command":"sleep 5"}`)}})
+
+	m.applyTurnDone(turnDoneMsg{err: context.Canceled})
+
+	for _, blk := range m.blocks {
+		if blk.kind == blockTool && (!blk.toolDone || !blk.toolErr) {
+			t.Fatalf("tool block not finalized: %+v", blk)
+		}
+	}
+	if m.toolRunning() {
+		t.Fatal("no tool block should remain running after canceled turn")
 	}
 }
 

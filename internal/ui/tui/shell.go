@@ -179,7 +179,7 @@ func (m *Model) handleShellDone(msg shellDoneMsg) {
 	isError := msg.err != nil || msg.result.IsError
 	if msg.err != nil {
 		if canceled {
-			output = "已取消"
+			output = canceledText
 		} else if output == "" {
 			output = msg.err.Error()
 		} else {

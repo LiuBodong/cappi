@@ -703,6 +703,7 @@ func (m *Model) applyReload(result ReloadResult) {
 	m.invalidateThinkingRenders()
 	m.applyEditorTheme()
 	m.layout()
+	m.rebuildHistory()
 	m.paletteIndex = 0
 
 	summary := []string{"config", "models", "tui", "keybindings"}

@@ -232,8 +232,8 @@ func (m *Model) saveSettings() {
 	m.hideThinking = m.ui.HideThinking
 	// 思考块的渲染结果里带标记图标和预览行数，设置变了要丢掉缓存。
 	m.invalidateThinkingRenders()
-	m.rerenderAssistant()
 	m.layout()
+	m.rebuildHistory()
 	if m.cfg.Home == "" {
 		return
 	}

@@ -13,7 +13,6 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
-	"charm.land/bubbles/v2/viewport"
 	"charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -94,15 +93,17 @@ type Model struct {
 
 	width, height int
 
-	viewport viewport.Model
+	viewport pager
 	editor   textarea.Model
 	spinner  spinner.Model
 
-	blocks       []*block
-	current      *block
-	historyBuf   string
-	historyLines []string
-	ranges       []blockRange
+	blocks        []*block
+	current       *block
+	historyBuf    string
+	historyLines  []string
+	visualHistory []string
+	visualWidth   int
+	ranges        []blockRange
 
 	paletteIndex int
 	picker       *picker
@@ -119,12 +120,13 @@ type Model struct {
 	hideThinking bool
 	queue        agent.QueueState
 
-	running      bool
-	cancel       context.CancelFunc
-	events       chan tea.Msg
-	runSeq       int
-	lastStreamAt time.Time
-	status       string
+	running          bool
+	cancel           context.CancelFunc
+	events           chan tea.Msg
+	runSeq           int
+	lastStreamAt     time.Time
+	lastStreamRender time.Time
+	status           string
 
 	lastAssistant  string
 	pendingInitial string
@@ -221,9 +223,7 @@ func newModel(cfg Config) *Model {
 	m.historyIndex = -1
 	m.sessionSort = "modified"
 
-	m.viewport = viewport.New()
-	m.viewport.SoftWrap = true
-	m.viewport.MouseWheelEnabled = true
+	m.viewport = newPager()
 
 	editor := textarea.New()
 	editor.ShowLineNumbers = false
@@ -330,6 +330,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyEditorTheme()
 		m.spinner.Style = m.theme.Accent
 		m.layout()
+		m.rebuildHistory()
 		return m, nil
 
 	case tea.KeyPressMsg:
@@ -438,7 +439,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.running {
 			// 思考停顿（没有新 token）时也要让行首的旋转指示继续转。
 			if m.current != nil && m.current.kind == blockThinking && !m.current.final {
-				m.refreshViewport()
+				m.refreshCurrentIfChanged()
 			}
 			return m, cmd
 		}
@@ -985,6 +986,13 @@ func (m *Model) applyRunMsgs(msgs []tea.Msg) tea.Cmd {
 
 func (m *Model) applyTurnDone(msg turnDoneMsg) {
 	m.finishCurrent()
+	if msg.err != nil {
+		reason := msg.err.Error()
+		if errors.Is(msg.err, context.Canceled) {
+			reason = canceledText
+		}
+		m.finishPendingTools(reason)
+	}
 	m.running = false
 	m.cancel = nil
 	m.status = ""
@@ -1019,6 +1027,7 @@ func (m *Model) interrupt() {
 	m.runSeq++
 	m.events = nil
 	m.finishCurrent()
+	m.finishPendingTools(canceledText)
 	m.running = false
 	m.cancel = nil
 	m.status = ""
@@ -1256,7 +1265,30 @@ func (m *Model) refreshStreamViewport() {
 	if time.Since(m.lastStreamAt) < interval {
 		return
 	}
+	if m.current == nil {
+		m.refreshViewport()
+		return
+	}
+	m.renderBlock(m.current)
+	if m.current.renderedAt.Equal(m.lastStreamRender) {
+		return
+	}
 	m.lastStreamAt = time.Now()
+	m.lastStreamRender = m.current.renderedAt
+	m.refreshViewport()
+}
+
+// refreshCurrentIfChanged 在当前块的渲染结果实际更新后刷新视口；
+// 缓存命中时跳过整屏重排。
+func (m *Model) refreshCurrentIfChanged() {
+	if m.current == nil {
+		return
+	}
+	m.renderBlock(m.current)
+	if m.current.renderedAt.Equal(m.lastStreamRender) {
+		return
+	}
+	m.lastStreamRender = m.current.renderedAt
 	m.refreshViewport()
 }
 
@@ -1266,6 +1298,7 @@ func (m *Model) finishCurrent() {
 		return
 	}
 	m.current = nil
+	m.lastStreamRender = time.Time{}
 	b.final = true
 	if b.kind == blockAssistant {
 		width := m.contentWidth()
@@ -1274,6 +1307,8 @@ func (m *Model) finishCurrent() {
 		b.copies = rendered.copies
 		b.renderedWidth = width
 		b.renderedBytes = len(b.text)
+		b.renderedDark = m.theme.Dark
+		b.renderedLatex = m.ui.RenderMath
 		b.renderedAt = time.Now()
 	}
 	if b.kind == blockThinking {
@@ -1281,6 +1316,25 @@ func (m *Model) finishCurrent() {
 		b.rendered = ""
 	}
 	m.rebuildHistory()
+}
+
+// finishPendingTools 收尾还没收到 ToolEnd 的工具块。取消或回合异常结束时
+// 这些块不会再有后续事件，不收尾就会一直按运行中闪烁并累计计时。
+func (m *Model) finishPendingTools(reason string) {
+	for _, blk := range m.blocks {
+		if blk.kind != blockTool || blk.toolDone {
+			continue
+		}
+		blk.toolDone = true
+		blk.toolErr = true
+		blk.toolProgress = ""
+		if !blk.toolStart.IsZero() {
+			blk.toolDur = time.Since(blk.toolStart)
+		}
+		if blk.toolOutput == "" {
+			blk.toolOutput = reason
+		}
+	}
 }
 
 func (m *Model) endTool(e agent.ToolEnd) {
@@ -1329,6 +1383,8 @@ func (m *Model) addFinal(b *block) {
 		b.copies = rendered.copies
 		b.renderedWidth = width
 		b.renderedBytes = len(b.text)
+		b.renderedDark = m.theme.Dark
+		b.renderedLatex = m.ui.RenderMath
 		b.renderedAt = time.Now()
 	}
 	m.blocks = append(m.blocks, b)
@@ -1410,6 +1466,8 @@ func (m *Model) rebuildHistory() {
 	m.ranges = nil
 	visual := 0
 	lineStart := 0
+	width := m.viewportWrapWidth()
+	var visualLines []string
 	for _, blk := range m.blocks {
 		if blk == m.current {
 			continue
@@ -1422,18 +1480,21 @@ func (m *Model) rebuildHistory() {
 		lineStart += strings.Count(rendered, "\n") + 1
 		b.WriteString(rendered)
 		b.WriteString("\n")
-		height := m.visualHeight(rendered)
+		wrapped := wrappedBlockLines(blk, rendered, width)
+		visualLines = append(visualLines, wrapped...)
 		m.ranges = append(m.ranges, blockRange{
 			start: visual,
-			end:   visual + height,
+			end:   visual + len(wrapped),
 			kind:  blk.kind,
 			block: blk,
 		})
 		// 块之间没有空行：每个块写入后只补了一个换行符。
-		visual += height
+		visual += len(wrapped)
 	}
 	m.historyBuf = b.String()
 	m.historyLines = strings.Split(m.historyBuf, "\n")
+	m.visualHistory = trimTrailingEmptyLines(visualLines)
+	m.visualWidth = width
 	m.recomputeSearch()
 	m.refreshViewport()
 }
@@ -1486,24 +1547,89 @@ func (m *Model) visualOffsetForLine(target int) int {
 
 func (m *Model) refreshViewport() {
 	atBottom := m.viewport.AtBottom()
-	lines := m.contentLines()
-	if m.search.active {
-		lines = m.decorateSearch(lines)
+	width := m.viewportWrapWidth()
+	var lines []string
+	if !m.search.active && !m.selection.active && m.visualWidth == width {
+		lines = m.visualHistory
+		if m.current != nil {
+			if rendered := m.renderBlock(m.current); rendered != "" {
+				lines = append(lines[:len(lines):len(lines)], wrappedBlockLines(m.current, rendered, width)...)
+				lines = trimTrailingEmptyLines(lines)
+			}
+		}
+	} else {
+		lines = m.contentLines()
+		if m.search.active {
+			lines = m.decorateSearch(lines)
+		}
+		if m.selection.active {
+			lines = m.decorateSelection(lines)
+		}
+		lines = wrapVisualLines(lines, width)
 	}
-	if m.selection.active {
-		lines = m.decorateSelection(lines)
-	}
-	m.viewport.SetContent(strings.Join(lines, "\n"))
+	m.viewport.SetContentLines(lines)
 	if atBottom {
 		m.viewport.GotoBottom()
 	}
+}
+
+// viewportWrapWidth 返回转写区预换行使用的显示宽度。
+func (m *Model) viewportWrapWidth() int {
+	if width := m.viewport.Width(); width > 0 {
+		return width
+	}
+	return m.contentWidth()
+}
+
+// wrapRenderedLines 把一个块渲染结果按显示宽度拆成视觉行。
+func wrapRenderedLines(rendered string, width int) []string {
+	return wrapVisualLines(strings.Split(rendered, "\n"), width)
+}
+
+// wrappedBlockLines 缓存块的换行结果，只有渲染内容或宽度变化时才重新扫描行宽。
+func wrappedBlockLines(blk *block, rendered string, width int) []string {
+	if blk.wrapped != nil && blk.wrapWidth == width && blk.wrapSrc == rendered {
+		return blk.wrapped
+	}
+	wrapped := wrapRenderedLines(rendered, width)
+	blk.wrapSrc = rendered
+	blk.wrapWidth = width
+	blk.wrapped = wrapped
+	return wrapped
+}
+
+func wrapVisualLines(lines []string, width int) []string {
+	if width <= 0 {
+		return lines
+	}
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		lineWidth := ansi.StringWidth(line)
+		if lineWidth <= width {
+			out = append(out, line)
+			continue
+		}
+		for cut := 0; cut < lineWidth; cut += width {
+			out = append(out, ansi.Cut(line, cut, cut+width))
+		}
+	}
+	return out
+}
+
+func trimTrailingEmptyLines(lines []string) []string {
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
 }
 
 func (m *Model) layout() {
 	if m.width <= 0 || m.height <= 0 {
 		return
 	}
-	m.editor.SetWidth(m.contentWidth())
+	if m.editor.Width() != m.contentWidth() {
+		m.editor.SetWidth(m.contentWidth())
+	}
 	editorHeight := m.editor.Height()
 	if editorHeight < 1 {
 		editorHeight = 1
@@ -1539,26 +1665,17 @@ func (m *Model) layout() {
 	if viewportHeight < 3 {
 		viewportHeight = 3
 	}
+	oldWidth, oldHeight := m.viewport.Width(), m.viewport.Height()
+	atBottom := m.viewport.AtBottom()
 	m.viewport.SetWidth(m.width)
 	m.viewport.SetHeight(viewportHeight)
-	m.rerenderAssistant()
-	m.rebuildHistory()
-}
-
-func (m *Model) rerenderAssistant() {
-	if m.width <= 0 {
+	// 只有宽度变化会改变换行和 Markdown 排版，才需要重建整段转写。
+	if oldWidth != m.width {
+		m.rebuildHistory()
 		return
 	}
-	for _, b := range m.blocks {
-		if b.kind == blockAssistant && b.final {
-			width := m.contentWidth()
-			rendered := renderMarkdownWith(b.text, width, m.theme.Dark, true, m.ui.RenderMath)
-			b.rendered = rendered.text
-			b.copies = rendered.copies
-			b.renderedWidth = width
-			b.renderedBytes = len(b.text)
-			b.renderedAt = time.Now()
-		}
+	if oldHeight != viewportHeight && atBottom {
+		m.viewport.GotoBottom()
 	}
 }
 

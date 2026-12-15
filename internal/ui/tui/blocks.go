@@ -36,6 +36,11 @@ type block struct {
 	renderedAt    time.Time
 	// renderedThinking 记住渲染时的展开状态，状态切换后缓存失效。
 	renderedThinking bool
+	renderedDark     bool
+	renderedLatex    bool
+	wrapWidth        int
+	wrapSrc          string
+	wrapped          []string
 	copies           []codeCopy
 	lineStart        int
 	skill            string
@@ -74,6 +79,7 @@ const (
 	// interruptTag 是取消时写进会话的消息标签，界面只显示 interruptText。
 	interruptTag  = "<user_interrupt>"
 	interruptText = "用户取消"
+	canceledText  = "已取消"
 )
 
 func (m *Model) renderBlock(b *block) string {
@@ -91,16 +97,21 @@ func (m *Model) renderBlock(b *block) string {
 	case blockAssistant:
 		width := m.contentWidth()
 		// 文本还在增长时不能只按宽度命中缓存，否则整段流式输出都停在第一次的渲染结果。
-		if b.rendered != "" && b.renderedWidth == width && b.renderedBytes == len(b.text) {
+		if b.rendered != "" && b.renderedWidth == width && b.renderedBytes == len(b.text) &&
+			b.renderedDark == m.theme.Dark && b.renderedLatex == m.ui.RenderMath {
 			return b.rendered
 		}
-		// 流式期间按固定间隔重排 Markdown；宽度变化或消息定稿时立即重排。
-		if b.final || b.rendered == "" || b.renderedWidth != width || time.Since(b.renderedAt) >= streamRenderInterval {
+		// 流式期间按固定间隔重排 Markdown；宽度、主题或公式设置变化或消息定稿时立即重排。
+		if b.final || b.rendered == "" || b.renderedWidth != width ||
+			b.renderedDark != m.theme.Dark || b.renderedLatex != m.ui.RenderMath ||
+			time.Since(b.renderedAt) >= streamRenderInterval {
 			rendered := renderMarkdownWith(b.text, width, m.theme.Dark, b.final, m.ui.RenderMath)
 			b.rendered = rendered.text
 			b.copies = rendered.copies
 			b.renderedWidth = width
 			b.renderedBytes = len(b.text)
+			b.renderedDark = m.theme.Dark
+			b.renderedLatex = m.ui.RenderMath
 			b.renderedAt = time.Now()
 		}
 		if b.rendered != "" {
@@ -111,7 +122,7 @@ func (m *Model) renderBlock(b *block) string {
 		// 折叠状态、闪烁标记和 Running 计时都在渲染结果里，定稿后缓存才可靠；
 		// 展开状态或宽度变化时必须立即重排。
 		expanded := m.thinkingExpanded(b)
-		stateOK := b.rendered != "" && b.renderedThinking == expanded && b.renderedWidth == m.width
+		stateOK := b.rendered != "" && b.renderedThinking == expanded && b.renderedWidth == m.width && b.renderedDark == m.theme.Dark
 		if b.final && stateOK && b.renderedBytes == len(b.text) {
 			return b.rendered
 		}
@@ -119,6 +130,7 @@ func (m *Model) renderBlock(b *block) string {
 			b.rendered = m.renderThinking(b)
 			b.renderedThinking = expanded
 			b.renderedWidth = m.width
+			b.renderedDark = m.theme.Dark
 			b.renderedBytes = len(b.text)
 			b.renderedAt = time.Now()
 		}
