@@ -210,6 +210,50 @@ func TestAgentThinkingDefaultOnWithoutMap(t *testing.T) {
 	if got := ag.reasoningEffort(); got != "" {
 		t.Fatalf("effort = %q", got)
 	}
+	if levels := ag.AvailableThinkingLevels(); len(levels) != 1 || levels[0] != "on" {
+		t.Fatalf("levels = %v, want [on]", levels)
+	}
+	if err := ag.SetThinkingLevel("off"); err == nil {
+		t.Fatal("off should be unavailable without thinkingLevelMap")
+	}
+	if err := ag.SetThinkingLevel("on"); err != nil {
+		t.Fatalf("on should stay available: %v", err)
+	}
+}
+
+func TestAgentThinkingOffRequiresMapping(t *testing.T) {
+	ag := New(&scriptedProvider{}, tools.NewRegistry(), "sys", 100, 5)
+	levels := map[string]*string{
+		"low":  strptr("low"),
+		"high": strptr("high"),
+	}
+	ag.ConfigureThinking("low", levels)
+	for _, level := range ag.AvailableThinkingLevels() {
+		if level == "off" {
+			t.Fatalf("off should be hidden: %v", ag.AvailableThinkingLevels())
+		}
+	}
+	if err := ag.SetThinkingLevel("off"); err == nil {
+		t.Fatal("off should be unavailable when map has no off key")
+	}
+	if ag.ThinkingLevel() != "low" {
+		t.Fatalf("level = %q, want low", ag.ThinkingLevel())
+	}
+
+	// 配置默认值是 off 时也不能静默留在 off，要回落到可用等级。
+	ag.ConfigureThinking("off", levels)
+	if ag.ThinkingLevel() != "low" || ag.reasoningEffort() != "low" {
+		t.Fatalf("fallback level=%q effort=%q, want low", ag.ThinkingLevel(), ag.reasoningEffort())
+	}
+
+	// 空字符串映射同样不能算支持 off。
+	ag.ConfigureThinking("off", map[string]*string{
+		"off": strptr(""),
+		"low": strptr("low"),
+	})
+	if ag.ThinkingLevel() != "low" || ag.reasoningEffort() != "low" {
+		t.Fatalf("empty off mapping level=%q effort=%q, want low", ag.ThinkingLevel(), ag.reasoningEffort())
+	}
 }
 
 func TestAgentCompactsBeforeRequest(t *testing.T) {

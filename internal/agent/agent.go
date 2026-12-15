@@ -146,10 +146,11 @@ func (a *Agent) ConfigureRetry(cfg Retry) {
 
 // ConfigureThinking 把 config 里的等级和模型的 thinkingLevelMap 装进 agent。
 // 等级不可用时退回默认值；没有 map 时默认 "on"（显示模型自带的思考）。
+// 只有 map 里存在非空映射的等级才算可用，避免选择 "off" 后不发字段却显示已关闭。
 func (a *Agent) ConfigureThinking(level string, levelMap map[string]*string) {
 	a.thinkingLevels = make(map[string]string, len(levelMap))
 	for name, value := range levelMap {
-		if value != nil {
+		if value != nil && *value != "" {
 			a.thinkingLevels[name] = *value
 		}
 	}
@@ -164,7 +165,10 @@ func (a *Agent) ThinkingLevel() string {
 }
 
 func (a *Agent) AvailableThinkingLevels() []string {
-	levels := []string{"off"}
+	levels := make([]string, 0, len(a.thinkingLevels)+1)
+	if _, ok := a.thinkingLevels["off"]; ok {
+		levels = append(levels, "off")
+	}
 	for _, name := range thinkingOrder {
 		if _, ok := a.thinkingLevels[name]; ok {
 			levels = append(levels, name)
@@ -187,9 +191,6 @@ func (a *Agent) SetThinkingLevel(level string) error {
 var thinkingOrder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
 func (a *Agent) thinkingAvailable(level string) bool {
-	if level == "off" {
-		return true
-	}
 	if _, ok := a.thinkingLevels[level]; ok {
 		return true
 	}
@@ -202,7 +203,7 @@ func defaultThinkingLevel(levels map[string]string) string {
 			return name
 		}
 	}
-	if len(levels) == 0 {
+	if _, ok := levels["off"]; !ok {
 		return "on"
 	}
 	return "off"

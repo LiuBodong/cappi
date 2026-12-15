@@ -67,8 +67,14 @@ func TestThinkPickerCtrlSSetsDefault(t *testing.T) {
 	if m.picker == nil {
 		t.Fatal("expected thinking picker")
 	}
-	if m.picker.index != 1 {
-		t.Fatalf("picker should start on current level, index = %d", m.picker.index)
+	currentIndex := -1
+	for i, item := range m.picker.filtered {
+		if item.value == m.cfg.Agent.ThinkingLevel() {
+			currentIndex = i
+		}
+	}
+	if currentIndex < 0 || m.picker.index != currentIndex {
+		t.Fatalf("picker should start on current level, index = %d, want %d", m.picker.index, currentIndex)
 	}
 	index := -1
 	for i, item := range m.picker.filtered {
