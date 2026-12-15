@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -173,6 +174,47 @@ func TestEditorHintMentionsBlockShortcuts(t *testing.T) {
 	bottom := stripANSI(lines[len(lines)-1])
 	if !strings.Contains(bottom, "ctrl+o") || !strings.Contains(bottom, "ctrl+t") {
 		t.Fatalf("editor hint missing block shortcuts:\n%s", bottom)
+	}
+}
+
+// 输出中的思考块在点击期间会继续增长并滚动视口，原地单击不能变成拖选复制。
+func TestClickDuringStreamingThinkingTogglesWithoutCopy(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp"})
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
+	m.blocks = nil
+	m.current = nil
+	m.historyBuf = ""
+	m.rebuildHistory()
+	m.addFinal(&block{kind: blockInfo, rendered: "info"})
+	m.running = true
+	lines := make([]string, 40)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("think line %02d", i)
+	}
+	m.current = &block{kind: blockThinking, text: strings.Join(lines, "\n")}
+	m.blocks = append(m.blocks, m.current)
+	m.refreshViewport()
+
+	y := m.viewport.Height()
+	_, cmd := m.Update(tea.MouseClickMsg{X: 2, Y: y, Button: tea.MouseLeft})
+	if cmd != nil {
+		t.Fatal("mouse click should not run a command")
+	}
+	m.current.text += "\nthink line 40\nthink line 41\nthink line 42"
+	m.current.rendered = ""
+	m.refreshViewport()
+
+	_, cmd = m.Update(tea.MouseReleaseMsg{X: 2, Y: y, Button: tea.MouseLeft})
+	if cmd != nil {
+		t.Fatal("click during streaming thinking should not copy")
+	}
+	for _, toast := range m.toasts {
+		if strings.Contains(toast.text, "copied") {
+			t.Fatalf("unexpected copy toast: %+v", m.toasts)
+		}
+	}
+	if m.current.thinking != thinkingClosed {
+		t.Fatalf("thinking state = %v, want closed", m.current.thinking)
 	}
 }
 

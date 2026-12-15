@@ -37,6 +37,10 @@ type selectionState struct {
 	word   bool
 	anchor textPos
 	focus  textPos
+	// pressX/pressY 是按下时的屏幕坐标。流式输出会让内容在指针下滚动，
+	// 只有指针真的离开按下位置才算拖选。
+	pressX int
+	pressY int
 }
 
 type visualRow struct {
@@ -78,6 +82,8 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 				word:     true,
 				anchor:   textPos{Line: pos.Line, Rune: start},
 				focus:    textPos{Line: pos.Line, Rune: end - 1},
+				pressX:   msg.X,
+				pressY:   msg.Y,
 			}
 			m.refreshViewport()
 			return nil
@@ -87,6 +93,8 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 		dragging: true,
 		anchor:   pos,
 		focus:    pos,
+		pressX:   msg.X,
+		pressY:   msg.Y,
 	}
 	m.refreshViewport()
 	return nil
@@ -375,6 +383,9 @@ func (m *Model) handleMouseMotion(msg tea.MouseMotionMsg) tea.Cmd {
 	if !m.selection.dragging {
 		return nil
 	}
+	if !m.selection.moved && msg.X == m.selection.pressX && msg.Y == m.selection.pressY {
+		return nil
+	}
 	headerRows := 0
 	if m.ui.Header {
 		headerRows = 1
@@ -419,7 +430,7 @@ func (m *Model) handleMouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
 	if !m.selection.dragging {
 		return nil
 	}
-	if !m.selection.word {
+	if !m.selection.word && (msg.X != m.selection.pressX || msg.Y != m.selection.pressY) {
 		if pos, ok := m.positionAt(msg.X, msg.Y); ok {
 			if selectionMoved(m.selection.anchor, pos) {
 				m.selection.moved = true
@@ -776,6 +787,17 @@ func (m *Model) rangeAtRow(y int) *blockRange {
 			continue
 		}
 		return r
+	}
+	// 流式块不在 m.ranges 里（内容一直在变），按当前渲染结果现场补一个范围，
+	// 让输出中的块也能点击折叠/展开。
+	if m.current != nil {
+		if rendered := m.renderBlock(m.current); rendered != "" {
+			start := len(m.visualHistory)
+			end := start + len(wrappedBlockLines(m.current, rendered, m.viewportWrapWidth()))
+			if line >= start && line < end {
+				return &blockRange{start: start, end: end, kind: m.current.kind, block: m.current}
+			}
+		}
 	}
 	return nil
 }

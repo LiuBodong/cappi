@@ -27,7 +27,7 @@ import (
 	"cappi/internal/ui/tui"
 )
 
-var version = "0.3.0"
+var version = "0.3.1"
 
 func main() {
 	if err := run(); err != nil {
