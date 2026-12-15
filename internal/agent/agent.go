@@ -324,6 +324,14 @@ func (a *Agent) SessionPath() string {
 	return a.sess.Path()
 }
 
+// PathEntries 返回当前活跃分支（从根到 leaf）的条目。
+func (a *Agent) PathEntries() []session.Entry {
+	if a.sess == nil {
+		return nil
+	}
+	return a.sess.PathEntries()
+}
+
 func (a *Agent) Close() error {
 	if a.sess != nil {
 		return a.sess.Close()

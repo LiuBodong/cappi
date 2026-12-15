@@ -16,7 +16,13 @@ import (
 	"cappi/internal/ai"
 )
 
-const progressInterval = 100 * time.Millisecond
+const (
+	progressInterval = 100 * time.Millisecond
+	// maxProgressLineBytes 限制进度预览里单行保留的长度，避免超长行无限累积。
+	maxProgressLineBytes = 512
+	// maxPreviewBytes 是结果预览需要保留的原始输出上限（末尾换行会被去掉）。
+	maxPreviewBytes = MaxBytes + 1
+)
 
 var bashSchema = json.RawMessage(`{
   "type": "object",
@@ -86,7 +92,8 @@ func (t *Bash) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (Re
 	}
 	cmd.WaitDelay = 2 * time.Second
 
-	writer := &progressWriter{out: out}
+	writer := newProgressWriter(out)
+	defer writer.discard()
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 	err := cmd.Run()
@@ -107,12 +114,10 @@ func (t *Bash) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (Re
 		}
 	}
 
-	output := writer.String()
-	limit := LimitText(output)
+	limit, path := writer.finalize()
 	text := limit.Content
 	if limit.Truncated {
-		path, writeErr := writeTempOutput(output)
-		if writeErr == nil {
+		if path != "" {
 			text += fmt.Sprintf("\n\n[Output truncated (%s). Full output: %s]", limit.By, path)
 		} else {
 			text += "\n\n[Output truncated.]"
@@ -143,59 +148,238 @@ func (t *Bash) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (Re
 	}, nil
 }
 
-// progressWriter 把输出转发给工具进度回调，同时保留完整输出用于结果。
+// progressWriter 把输出转发给工具进度回调，同时流式保留结果预览；
+// 输出超过阈值后会边写边转存到临时文件，内存占用不随输出总量增长。
 type progressWriter struct {
-	mu       sync.Mutex
-	full     bytes.Buffer
-	pending  strings.Builder
-	last     []string
-	lastEmit time.Time
-	out      func(Partial)
+	mu sync.Mutex
+
+	// 预览统计：只保留开头 maxPreviewBytes 字节和行数信息，等价于 LimitText。
+	head        []byte
+	totalBytes  int64
+	newlines    int
+	lastByte    byte
+	maxLinesEnd int64
+	spilled     bool
+	temp        *os.File
+	tempPath    string
+	tempErr     error
+
+	pending          []byte
+	pendingTruncated bool
+	last             []string
+	lastEmit         time.Time
+	out              func(Partial)
+}
+
+func newProgressWriter(out func(Partial)) *progressWriter {
+	return &progressWriter{
+		out:     out,
+		pending: make([]byte, 0, maxProgressLineBytes),
+	}
 }
 
 func (w *progressWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.full.Write(p)
-	w.pending.Write(p)
-	data := w.pending.String()
-	for {
-		index := strings.IndexByte(data, '\n')
+
+	w.updateStats(p)
+	w.updateProgress(p)
+	if w.out != nil && len(w.last) > 0 && time.Since(w.lastEmit) >= progressInterval {
+		w.lastEmit = time.Now()
+		w.out(Partial{Text: strings.Join(w.last, "\n")})
+	}
+	if !w.spilled && w.definitelyTruncated() {
+		w.startSpill(p)
+	} else if w.spilled {
+		w.writeSpill(p)
+	}
+	w.appendHead(p)
+	return len(p), nil
+}
+
+func (w *progressWriter) updateStats(p []byte) {
+	base := w.totalBytes
+	for offset := 0; offset < len(p); {
+		index := bytes.IndexByte(p[offset:], '\n')
 		if index < 0 {
 			break
 		}
-		line := strings.TrimSpace(data[:index])
-		data = data[index+1:]
+		w.newlines++
+		if w.newlines == MaxLines {
+			w.maxLinesEnd = base + int64(offset+index)
+		}
+		offset += index + 1
+	}
+	w.totalBytes += int64(len(p))
+	w.lastByte = p[len(p)-1]
+}
+
+// definitelyTruncated 判断继续输出下去是否必然会被 LimitText 截断。
+func (w *progressWriter) definitelyTruncated() bool {
+	if w.newlines > MaxLines || (w.newlines == MaxLines && w.totalBytes > w.maxLinesEnd+1) {
+		return true
+	}
+	contentLen := w.totalBytes
+	if w.lastByte == '\n' && contentLen > 0 {
+		contentLen--
+	}
+	return contentLen > MaxBytes
+}
+
+func (w *progressWriter) startSpill(p []byte) {
+	w.spilled = true
+	f, err := os.CreateTemp("", "cappi-bash-*.log")
+	if err != nil {
+		w.tempErr = err
+		return
+	}
+	w.temp = f
+	w.tempPath = f.Name()
+	w.writeSpill(w.head)
+	w.writeSpill(p)
+}
+
+func (w *progressWriter) writeSpill(p []byte) {
+	if len(p) == 0 || w.tempErr != nil || w.temp == nil {
+		return
+	}
+	if _, err := w.temp.Write(p); err != nil {
+		w.tempErr = err
+		_ = w.temp.Close()
+		w.temp = nil
+		if w.tempPath != "" {
+			_ = os.Remove(w.tempPath)
+			w.tempPath = ""
+		}
+	}
+}
+
+func (w *progressWriter) appendHead(p []byte) {
+	if len(w.head) >= maxPreviewBytes {
+		return
+	}
+	remain := maxPreviewBytes - len(w.head)
+	if len(p) > remain {
+		p = p[:remain]
+	}
+	w.head = append(w.head, p...)
+}
+
+func (w *progressWriter) updateProgress(p []byte) {
+	for len(p) > 0 {
+		index := bytes.IndexByte(p, '\n')
+		segment := p
+		hasNewline := index >= 0
+		if hasNewline {
+			segment = p[:index]
+			p = p[index+1:]
+		} else {
+			p = nil
+		}
+		w.appendPending(segment)
+		if !hasNewline {
+			break
+		}
+		line := strings.TrimSpace(string(w.pending))
 		if line != "" {
 			w.last = append(w.last, line)
 			if len(w.last) > 3 {
 				w.last = w.last[len(w.last)-3:]
 			}
 		}
+		w.pending = w.pending[:0]
+		w.pendingTruncated = false
 	}
-	w.pending.Reset()
-	w.pending.WriteString(data)
-	if w.out != nil && len(w.last) > 0 && time.Since(w.lastEmit) >= progressInterval {
-		w.lastEmit = time.Now()
-		w.out(Partial{Text: strings.Join(w.last, "\n")})
-	}
-	return len(p), nil
 }
 
-func (w *progressWriter) String() string {
+func (w *progressWriter) appendPending(segment []byte) {
+	if len(segment) == 0 || w.pendingTruncated {
+		return
+	}
+	remain := maxProgressLineBytes - len(w.pending)
+	if remain <= 0 {
+		w.pendingTruncated = true
+		return
+	}
+	if len(segment) > remain {
+		w.pending = append(w.pending, segment[:remain]...)
+		w.pendingTruncated = true
+		return
+	}
+	w.pending = append(w.pending, segment...)
+}
+
+// limitLocked 用流式统计还原 LimitText 的结果，避免保留完整输出。
+func (w *progressWriter) limitLocked() Limit {
+	if w.totalBytes == 0 {
+		return Limit{}
+	}
+	lines := w.newlines
+	if w.lastByte != '\n' {
+		lines++
+	}
+	by := ""
+	contentLen := w.totalBytes
+	if lines > MaxLines {
+		by = "lines"
+		contentLen = w.maxLinesEnd
+	} else if w.lastByte == '\n' {
+		contentLen--
+	}
+	if contentLen < 0 {
+		contentLen = 0
+	}
+	var content string
+	outputLines := 0
+	if contentLen > MaxBytes {
+		by = "bytes"
+		content = truncateBytes(string(w.head), MaxBytes)
+		outputLines = len(splitLines(content))
+	} else {
+		content = string(w.head[:int(contentLen)])
+		outputLines = lines
+		if outputLines > MaxLines {
+			outputLines = MaxLines
+		}
+	}
+	return Limit{Content: content, OutputLines: outputLines, Truncated: by != "", By: by}
+}
+
+// finalize 关闭转存文件并返回结果预览；只有确实截断时才把临时文件路径交给调用方。
+func (w *progressWriter) finalize() (Limit, string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.full.String()
+	if w.temp != nil {
+		if err := w.temp.Close(); err != nil && w.tempErr == nil {
+			w.tempErr = err
+		}
+		w.temp = nil
+	}
+	limit := w.limitLocked()
+	if !limit.Truncated || w.tempErr != nil || w.tempPath == "" {
+		if w.tempPath != "" {
+			_ = os.Remove(w.tempPath)
+			w.tempPath = ""
+		}
+		return limit, ""
+	}
+	path := w.tempPath
+	w.tempPath = ""
+	return limit, path
 }
 
-func writeTempOutput(text string) (string, error) {
-	f, err := os.CreateTemp("", "cappi-bash-*.log")
-	if err != nil {
-		return "", err
+func (w *progressWriter) discard() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.temp != nil {
+		_ = w.temp.Close()
+		w.temp = nil
 	}
-	defer f.Close()
-	if _, err := f.WriteString(text); err != nil {
-		return "", err
+	if w.tempPath != "" {
+		_ = os.Remove(w.tempPath)
+		w.tempPath = ""
 	}
-	return f.Name(), nil
 }

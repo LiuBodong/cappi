@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -60,6 +61,81 @@ type block struct {
 	toolDur      time.Duration
 	expanded     bool
 	thinking     thinkingView
+	userCache    userRenderCache
+	toolCache    toolRenderCache
+}
+
+// userRenderCache 缓存用户消息的样式渲染，避免每次重建历史都重新套用整行背景。
+type userRenderCache struct {
+	computed bool
+	rendered string
+	width    int
+	dark     bool
+	text     string
+	skill    string
+}
+
+// toolRenderCache 缓存已结束工具块的渲染结果。旧工具块每次重建历史都重新渲染，
+// 尤其 edit/write 会反复解析 JSON、算 diff 和高亮代码，长会话里开销很大。
+type toolRenderCache struct {
+	computed bool
+	rendered string
+	width    int
+	dark     bool
+	expanded bool
+	native   bool
+	glyph    string
+	result   string
+	done     bool
+	err      bool
+	dur      time.Duration
+	name     string
+	args     string
+	stats    string
+	detail   string
+	output   string
+	raw      json.RawMessage
+}
+
+func (m *Model) toolRenderCacheValid(c *toolRenderCache, b *block, width int, native, expanded bool) bool {
+	return c.computed &&
+		c.width == width &&
+		c.dark == m.theme.Dark &&
+		c.expanded == expanded &&
+		c.native == native &&
+		c.glyph == m.glyphs.ToolCall &&
+		c.result == m.glyphs.ToolResult &&
+		c.done == b.toolDone &&
+		c.err == b.toolErr &&
+		c.dur == b.toolDur &&
+		c.name == b.toolName &&
+		c.args == b.toolArgs &&
+		c.stats == b.toolStats &&
+		c.detail == b.toolDetail &&
+		c.output == b.toolOutput &&
+		bytes.Equal(c.raw, b.toolRaw)
+}
+
+func (m *Model) storeToolRenderCache(c *toolRenderCache, b *block, width int, native, expanded bool, rendered string) {
+	*c = toolRenderCache{
+		computed: true,
+		rendered: rendered,
+		width:    width,
+		dark:     m.theme.Dark,
+		expanded: expanded,
+		native:   native,
+		glyph:    m.glyphs.ToolCall,
+		result:   m.glyphs.ToolResult,
+		done:     b.toolDone,
+		err:      b.toolErr,
+		dur:      b.toolDur,
+		name:     b.toolName,
+		args:     b.toolArgs,
+		stats:    b.toolStats,
+		detail:   b.toolDetail,
+		output:   b.toolOutput,
+		raw:      b.toolRaw,
+	}
 }
 
 // thinkingView 是单个思考块的展开状态，零值跟随全局 hideThinking。
@@ -89,11 +165,24 @@ func (m *Model) renderBlock(b *block) string {
 	}
 	switch b.kind {
 	case blockUser:
+		if b.userCache.computed && b.userCache.width == width && b.userCache.dark == m.theme.Dark &&
+			b.userCache.text == b.text && b.userCache.skill == b.skill {
+			return b.userCache.rendered
+		}
 		label := "› "
 		if b.skill != "" {
 			label = "› /" + b.skill + "  "
 		}
-		return m.theme.UserBg.Inherit(m.theme.Text).Width(width).Padding(0, 1).Render(label + b.text)
+		rendered := m.theme.UserBg.Inherit(m.theme.Text).Width(width).Padding(0, 1).Render(label + b.text)
+		b.userCache = userRenderCache{
+			computed: true,
+			rendered: rendered,
+			width:    width,
+			dark:     m.theme.Dark,
+			text:     b.text,
+			skill:    b.skill,
+		}
+		return rendered
 	case blockAssistant:
 		width := m.contentWidth()
 		// 文本还在增长时不能只按宽度命中缓存，否则整段流式输出都停在第一次的渲染结果。
@@ -293,7 +382,21 @@ func nonEmptyLines(text string) []string {
 }
 
 func (m *Model) renderTool(b *block, width int) string {
-	if m.ui.ToolView.Mode == "native" || slicesContains(m.ui.ToolView.Exclude, b.toolName) {
+	native := m.ui.ToolView.Mode == "native" || slicesContains(m.ui.ToolView.Exclude, b.toolName)
+	expanded := m.expanded || b.expanded
+	// 运行中的工具块有闪烁和计时，不缓存；已完成块在状态不变时直接复用结果。
+	if b.toolDone && m.toolRenderCacheValid(&b.toolCache, b, width, native, expanded) {
+		return b.toolCache.rendered
+	}
+	rendered := m.renderToolUncached(b, width, native, expanded)
+	if b.toolDone {
+		m.storeToolRenderCache(&b.toolCache, b, width, native, expanded, rendered)
+	}
+	return rendered
+}
+
+func (m *Model) renderToolUncached(b *block, width int, native, expanded bool) string {
+	if native {
 		return m.renderToolNative(b, width)
 	}
 
@@ -347,7 +450,7 @@ func (m *Model) renderTool(b *block, width int) string {
 	}
 	lines := strings.Split(output, "\n")
 	limit := toolPreviewLines
-	if m.expanded || b.expanded {
+	if expanded {
 		limit = len(lines)
 	}
 	for i := 0; i < len(lines) && i < limit; i++ {

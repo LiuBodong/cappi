@@ -114,6 +114,7 @@ func (t *Read) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (Re
 	firstLineBytes := 0
 	stopped := false
 	truncatedBy := ""
+	reachedEOF := false
 
 	reader := bufio.NewReader(f)
 	for {
@@ -143,12 +144,17 @@ func (t *Read) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (Re
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
+				reachedEOF = true
 				break
 			}
 			return ErrorResult("read: %v", readErr), nil
 		}
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
+		}
+		// 截断条件命中时，当前读到的行已经足够判断还有下一页，不再扫描到 EOF。
+		if stopped {
+			break
 		}
 	}
 
@@ -166,26 +172,47 @@ func (t *Read) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (Re
 	}
 
 	text := strings.Join(selected, "")
-	remaining := totalLines - (start + len(selected))
-	if remaining > 0 {
-		lastLine := start + len(selected)
-		nextOffset := lastLine + 1
+	lastLine := start + len(selected)
+	nextOffset := lastLine + 1
+	hasMore := truncatedBy != ""
+	remaining := 0
+	if reachedEOF {
+		remaining = totalLines - lastLine
+	}
+	if hasMore || remaining > 0 {
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
 		switch truncatedBy {
 		case "bytes":
-			text += fmt.Sprintf("\n[Showing lines %d-%d of %d (%s limit). Use offset=%d to continue.]",
-				offset, lastLine, totalLines, formatSize(MaxBytes), nextOffset)
+			if reachedEOF {
+				text += fmt.Sprintf("\n[Showing lines %d-%d of %d (%s limit). Use offset=%d to continue.]",
+					offset, lastLine, totalLines, formatSize(MaxBytes), nextOffset)
+			} else {
+				text += fmt.Sprintf("\n[Showing lines %d-%d (%s limit). Use offset=%d to continue.]",
+					offset, lastLine, formatSize(MaxBytes), nextOffset)
+			}
 		case "limit":
-			text += fmt.Sprintf("\n[%d more lines in file. Use offset=%d to continue.]", remaining, nextOffset)
+			if reachedEOF && remaining > 0 {
+				text += fmt.Sprintf("\n[%d more lines in file. Use offset=%d to continue.]", remaining, nextOffset)
+			} else {
+				text += fmt.Sprintf("\n[There are more lines in file. Use offset=%d to continue.]", nextOffset)
+			}
 		default:
-			text += fmt.Sprintf("\n[Showing lines %d-%d of %d. Use offset=%d to continue.]",
-				offset, lastLine, totalLines, nextOffset)
+			if reachedEOF {
+				text += fmt.Sprintf("\n[Showing lines %d-%d of %d. Use offset=%d to continue.]",
+					offset, lastLine, totalLines, nextOffset)
+			} else {
+				text += fmt.Sprintf("\n[Showing lines %d-%d. Use offset=%d to continue.]",
+					offset, lastLine, nextOffset)
+			}
 		}
 	}
 
-	details := map[string]any{"lines": len(selected), "totalLines": totalLines}
+	details := map[string]any{"lines": len(selected)}
+	if reachedEOF {
+		details["totalLines"] = totalLines
+	}
 	if truncatedBy != "" {
 		details["truncated"] = truncatedBy
 	}

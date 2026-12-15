@@ -1463,11 +1463,14 @@ func (m *Model) reseed() {
 
 func (m *Model) rebuildHistory() {
 	var b strings.Builder
-	m.ranges = nil
+	if len(m.historyBuf) > 0 {
+		b.Grow(len(m.historyBuf) + 256)
+	}
+	m.ranges = make([]blockRange, 0, len(m.blocks))
 	visual := 0
 	lineStart := 0
 	width := m.viewportWrapWidth()
-	var visualLines []string
+	visualLines := make([]string, 0, len(m.visualHistory)+16)
 	for _, blk := range m.blocks {
 		if blk == m.current {
 			continue

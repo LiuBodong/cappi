@@ -193,15 +193,30 @@ func CloneFrom(home, cwd, src string) (*Manager, error) {
 	if len(entries) > 0 {
 		leaf = entries[len(entries)-1].ID
 	}
-	pathEntries := PathEntriesPublic(entries, leaf)
+	return writeClone(home, cwd, header, PathEntriesPublic(entries, leaf))
+}
+
+// CloneEntries 用给定的条目列表创建新会话，供调用方传入当前活跃路径，
+// 避免磁盘最后一条记录与内存 leaf 不一致时复制错分支。
+func CloneEntries(home, cwd string, entries []Entry) (*Manager, error) {
+	return writeClone(home, cwd, Header{Type: "session", Version: Version}, entries)
+}
+
+func writeClone(home, cwd string, header Header, entries []Entry) (*Manager, error) {
 	id, err := newSessionID()
 	if err != nil {
 		return nil, err
 	}
+	if header.Type == "" {
+		header.Type = "session"
+	}
+	if header.Version == 0 {
+		header.Version = Version
+	}
 	header.ID = id
 	header.Cwd = cwd
 	header.Timestamp = now()
-	path, err := writeSession(home, cwd, header, pathEntries)
+	path, err := writeSession(home, cwd, header, entries)
 	if err != nil {
 		return nil, err
 	}

@@ -877,16 +877,12 @@ func (m *Model) cmdClone(string) tea.Cmd {
 		m.addWarn("当前回合还在运行，按 Esc 中断")
 		return nil
 	}
-	if m.running {
-		m.addWarn("当前回合还在运行，按 Esc 中断")
-		return nil
-	}
-	src := m.cfg.Agent.SessionPath()
-	if src == "" {
+	entries := m.cfg.Agent.PathEntries()
+	if m.cfg.Agent.SessionPath() == "" && len(entries) == 0 {
 		m.addWarn("no session to clone")
 		return nil
 	}
-	sess, err := session.CloneFrom(m.cfg.Home, m.cfg.Cwd, src)
+	sess, err := session.CloneEntries(m.cfg.Home, m.cfg.Cwd, entries)
 	if err != nil {
 		m.addError("clone: " + err.Error())
 		return nil

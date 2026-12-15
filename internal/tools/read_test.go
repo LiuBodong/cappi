@@ -42,8 +42,41 @@ func TestReadTruncatesLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := resultText(result)
-	if !strings.Contains(text, "Showing lines 1-2000 of 2500") || !strings.Contains(text, "offset=2001") {
+	if !strings.Contains(text, "Showing lines 1-2000") || !strings.Contains(text, "offset=2001") {
 		t.Fatalf("content = %q", text)
+	}
+	if _, ok := result.Details["totalLines"]; ok {
+		t.Fatalf("truncated read should not scan to EOF to count total lines: %v", result.Details)
+	}
+}
+
+func TestReadStopsAfterLimitLookahead(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	for i := 0; i < 50000; i++ {
+		b.WriteString("line\n")
+	}
+	writeTestFile(t, dir, "big.txt", b.String())
+
+	result, err := NewRead(dir, false).Run(context.Background(), testCall("read", `{"path":"big.txt","limit":20}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("error: %s", resultText(result))
+	}
+	text := resultText(result)
+	if strings.Count(text, "line\n") != 20 {
+		t.Fatalf("selected lines = %d, want 20", strings.Count(text, "line\n"))
+	}
+	if !strings.Contains(text, "offset=21") {
+		t.Fatalf("missing next offset: %q", text)
+	}
+	if result.Details["lines"] != 20 {
+		t.Fatalf("details = %v", result.Details)
+	}
+	if _, ok := result.Details["totalLines"]; ok {
+		t.Fatalf("limited read should stop after lookahead: %v", result.Details)
 	}
 }
 
