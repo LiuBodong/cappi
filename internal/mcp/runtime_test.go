@@ -180,6 +180,37 @@ func TestProjectLoadsByDefaultAndOverridesUser(t *testing.T) {
 	}
 }
 
+func TestProjectMcpJSONLoadsAndOverrides(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	if err := SaveServer(Path(home, cwd, false), "demo", &ServerConfig{Command: "global", Env: map[string]string{"KEY": "preserved"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, ".mcp.json"), []byte(`{"mcpServers":{"demo":{"enabled":false},"shared":{"command":"standard"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	project := Path(home, cwd, true)
+	if err := os.MkdirAll(filepath.Dir(project), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(project, []byte(`{"mcpServers":{"shared":{"exposure":"hidden"},"local":{"command":"cappi"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries, warnings := load(home, cwd)
+	if len(warnings) != 0 || len(entries) != 3 {
+		t.Fatal(entries, warnings)
+	}
+	demo, local, shared := entries[0], entries[1], entries[2]
+	if demo.name != "demo" || demo.config.Enabled == nil || *demo.config.Enabled || demo.config.Command != "global" || demo.config.Env["KEY"] != "preserved" {
+		t.Fatalf("demo: %+v", demo)
+	}
+	if local.name != "local" || local.config.Command != "cappi" || local.source != project {
+		t.Fatalf("local: %+v", local)
+	}
+	if shared.name != "shared" || shared.config.Command != "standard" || shared.config.Exposure != "hidden" || shared.source != project {
+		t.Fatalf("shared: %+v", shared)
+	}
+}
+
 func TestDisableOnlySelectedServer(t *testing.T) {
 	home, cwd := t.TempDir(), t.TempDir()
 	s := testServer()

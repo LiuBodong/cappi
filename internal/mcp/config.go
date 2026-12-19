@@ -118,11 +118,21 @@ func readDocument(path string) (map[string]json.RawMessage, map[string]json.RawM
 func load(home, cwd string) ([]entry, []string) {
 	entries := map[string]entry{}
 	var diagnostics []string
-	for _, local := range []bool{false, true} {
-		path := Path(home, cwd, local)
-		if local && path == Path(home, cwd, false) {
+	sources := []struct {
+		path  string
+		local bool
+	}{
+		{Path(home, cwd, false), false},
+		{filepath.Join(cwd, ".mcp.json"), true},
+		{Path(home, cwd, true), true},
+	}
+	seen := map[string]bool{}
+	for _, src := range sources {
+		path, local := src.path, src.local
+		if seen[path] {
 			continue
 		}
+		seen[path] = true
 		_, raw, err := readDocument(path)
 		if err != nil {
 			diagnostics = append(diagnostics, fmt.Sprintf("%s: %v", path, err))

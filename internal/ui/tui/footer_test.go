@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"charm.land/lipgloss/v2"
 
+	"cappi/internal/mcp"
 	"cappi/internal/prompt"
 )
 
@@ -140,6 +142,34 @@ func TestWelcomePanelListsSkills(t *testing.T) {
 	}
 	if strings.Contains(plain, "pdf-tools, web-search") {
 		t.Fatalf("skills should not be on one line:\n%s", plain)
+	}
+}
+
+func TestWelcomePanelListsMCP(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	path := mcp.Path(home, cwd, true)
+	disabled := false
+	if err := mcp.SaveServer(path, "disabled-one", &mcp.ServerConfig{Command: filepath.Join(cwd, "missing"), Enabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mcp.SaveServer(path, "failed-one", &mcp.ServerConfig{Command: filepath.Join(cwd, "missing")}); err != nil {
+		t.Fatal(err)
+	}
+	r := mcp.Open(t.Context(), home, cwd, "test", false)
+	defer r.Close()
+	m := testModel(t, Config{Version: "0.1.0", Cwd: cwd, MCP: r})
+	m.width = 80
+
+	plain := stripANSI(m.renderWelcome(80))
+	for _, want := range []string{"[MCP]", "disabled-one  disabled", "failed-one  failed"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("welcome missing %q:\n%s", want, plain)
+		}
+	}
+	for i, line := range strings.Split(m.renderWelcome(80), "\n") {
+		if got := lipgloss.Width(line); got != 80 {
+			t.Fatalf("line %d width = %d:\n%s", i, got, stripANSI(line))
+		}
 	}
 }
 

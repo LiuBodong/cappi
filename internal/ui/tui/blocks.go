@@ -572,7 +572,8 @@ func (m *Model) renderWelcome(width int) string {
 		lines = append(lines, right...)
 	}
 
-	if len(m.cfg.Agents) > 0 || len(m.cfg.Skills) > 0 {
+	servers := m.cfg.MCP.Servers()
+	if len(m.cfg.Agents) > 0 || len(m.cfg.Skills) > 0 || len(servers) > 0 {
 		lines = append(lines, "")
 	}
 	if len(m.cfg.Agents) > 0 {
@@ -594,6 +595,23 @@ func (m *Model) renderWelcome(width int) string {
 		lines = append(lines, m.theme.Accent.Render("[Skills]"))
 		for _, skill := range m.cfg.Skills {
 			lines = append(lines, m.theme.Dim.Render(truncateDisplay("  "+skill.Name, max(8, inner))))
+		}
+	}
+	if len(servers) > 0 {
+		lines = append(lines, m.theme.Accent.Render("[MCP]"))
+		for _, server := range servers {
+			marker := m.theme.Green.Render("✓")
+			switch {
+			case !server.Enabled:
+				marker = m.theme.Dim.Render("○")
+			case server.State == "failed":
+				marker = m.theme.Red.Render("✗")
+			}
+			text := server.Name
+			if server.State != "" {
+				text += "  " + server.State
+			}
+			lines = append(lines, marker+" "+m.theme.Dim.Render(truncateDisplay(text, max(8, inner-2))))
 		}
 	}
 
