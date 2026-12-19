@@ -6,11 +6,32 @@
 
 ## 构建
 
-需要 Go 1.26+。
+需要 Go 1.26+。三种方式任选其一，产物都叫 `cappi`，编译参数一致（`CGO_ENABLED=0`、`-s -w`，有 git tag 时自动注入版本号）。
+
+**直接编译**（产物在仓库根目录）
 
 ```bash
 go build -o cappi ./cmd/cappi
 ```
+
+**用 Make**（产物在仓库根目录）
+
+```bash
+make          # 编译
+make test     # 跑测试
+make clean    # 清理
+```
+
+**用 CMake**（产物在 `build/cappi`，不改动源码目录）
+
+```bash
+cmake -B build
+cmake --build build          # 编译
+cmake --build build -t test  # 跑测试
+cmake --install build        # 可选：装到 ~/.local/bin（--prefix 可改）
+```
+
+想指定版本号，Make 用 `make VERSION=1.2.3`，CMake 用 `cmake -B build -DCAPPI_VERSION=1.2.3`。
 
 ## 配置模型
 

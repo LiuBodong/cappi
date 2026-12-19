@@ -1,6 +1,7 @@
 # 构建产物
 /cappi
 /dist/
+/build/
 
 # 本地编辑器配置
 .qoder/settings.local.json
