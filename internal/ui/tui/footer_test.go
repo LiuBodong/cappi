@@ -109,6 +109,40 @@ func TestWelcomePanelListsAgents(t *testing.T) {
 	}
 }
 
+func TestWelcomePanelListsSkills(t *testing.T) {
+	m := testModel(t, Config{
+		Version: "0.1.0",
+		Cwd:     "/data/Code/Go/cappi",
+		Skills: []prompt.Skill{
+			{Name: "pdf-tools", Description: "PDF helper."},
+			{Name: "web-search", Description: "Search."},
+		},
+	})
+	m.width = 80
+
+	plain := stripANSI(m.renderWelcome(80))
+	lines := strings.Split(plain, "\n")
+	foundSkills := false
+	skillLines := 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "│"))
+		trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, "│"))
+		if trimmed == "[Skills]" {
+			foundSkills = true
+			continue
+		}
+		if foundSkills && (trimmed == "pdf-tools" || trimmed == "web-search") {
+			skillLines++
+		}
+	}
+	if !foundSkills || skillLines != 2 {
+		t.Fatalf("skills should be listed one per line:\n%s", plain)
+	}
+	if strings.Contains(plain, "pdf-tools, web-search") {
+		t.Fatalf("skills should not be on one line:\n%s", plain)
+	}
+}
+
 func TestFormatTokens(t *testing.T) {
 	cases := []struct {
 		in   int

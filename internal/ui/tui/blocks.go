@@ -591,11 +591,10 @@ func (m *Model) renderWelcome(width int) string {
 		}
 	}
 	if len(m.cfg.Skills) > 0 {
-		names := make([]string, 0, len(m.cfg.Skills))
+		lines = append(lines, m.theme.Accent.Render("[Skills]"))
 		for _, skill := range m.cfg.Skills {
-			names = append(names, skill.Name)
+			lines = append(lines, m.theme.Dim.Render(truncateDisplay("  "+skill.Name, max(8, inner))))
 		}
-		lines = append(lines, m.theme.Accent.Render("[Skills]")+" "+m.theme.Dim.Render(truncate(strings.Join(names, ", "), max(16, inner-10))))
 	}
 
 	return strings.Join(panel("cappi "+m.cfg.Version, "", lines, width, m.theme.Border), "\n")

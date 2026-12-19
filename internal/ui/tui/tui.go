@@ -333,20 +333,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.PasteMsg:
 		m.quitConfirmUntil = time.Time{}
-		// 继续交给下方的 editor.Update 处理粘贴。
+		before := m.editor.Value()
+		var cmd tea.Cmd
+		m.editor, cmd = m.editor.Update(msg)
+		if m.editor.Value() != before {
+			m.paletteIndex = 0
+			m.shell.completion = shellCompletion{}
+		}
+		// 粘贴会改变输入框行数，必须重新布局，否则下方区域会被挤出屏幕。
+		m.layout()
+		return m, cmd
 
 	case tea.MouseWheelMsg:
-		m.quitConfirmUntil = time.Time{}
-		if m.settings != nil {
-			return m, nil
-		}
-		if m.selection.active && !m.selection.dragging {
-			m.selection = selectionState{}
-			m.refreshViewport()
-		}
-		var cmd tea.Cmd
-		m.viewport, cmd = m.viewport.Update(msg)
-		return m, cmd
+		return m, m.handleMouseWheel(msg)
 
 	case tea.MouseClickMsg:
 		m.quitConfirmUntil = time.Time{}

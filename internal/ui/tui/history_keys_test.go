@@ -33,6 +33,47 @@ func TestUpCyclesHistoryOnSingleLine(t *testing.T) {
 	}
 }
 
+func TestUpAtOldestHistoryEntryStaysPut(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.history = []string{"first", "second"}
+	m.editor.MoveToEnd()
+
+	for i := 0; i < 2; i++ {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	}
+	if m.editor.Value() != "first" || m.historyIndex != 0 {
+		t.Fatalf("editor = %q index = %d, want first at 0", m.editor.Value(), m.historyIndex)
+	}
+	for i := 0; i < 2; i++ {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	}
+	if m.editor.Value() != "first" || m.historyIndex != 0 {
+		t.Fatalf("after more ups editor = %q index = %d", m.editor.Value(), m.historyIndex)
+	}
+}
+
+func TestUpAtOldestMultilineHistoryDoesNotResetCursor(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.history = []string{"line1\nline2", "second"}
+	m.editor.MoveToEnd()
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp}) // second
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp}) // line1\nline2, cursor at end
+	if m.editor.Value() != "line1\nline2" || m.editor.Line() != 1 {
+		t.Fatalf("editor = %q line = %d", m.editor.Value(), m.editor.Line())
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp}) // move cursor to first line
+	if m.editor.Line() != 0 {
+		t.Fatalf("cursor line = %d, want 0", m.editor.Line())
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp}) // already at oldest
+	if m.editor.Line() != 0 || m.historyIndex != 0 {
+		t.Fatalf("cursor jumped back: line = %d index = %d", m.editor.Line(), m.historyIndex)
+	}
+}
+
 func TestUpMovesCursorBeforeHistoryInMultiline(t *testing.T) {
 	m := testModel(t, Config{Cwd: "/tmp"})
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})

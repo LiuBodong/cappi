@@ -75,6 +75,23 @@ func TestUserDisplayShowsImages(t *testing.T) {
 	}
 }
 
+func TestPasteMultilineKeepsInputPanelOnScreen(t *testing.T) {
+	m := testModel(t, Config{Cwd: "/tmp"})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+
+	content := strings.Repeat("line\n", 30) + "\n\n\n"
+	_, _ = m.Update(tea.PasteMsg{Content: content})
+	view := m.View()
+	lines := strings.Split(view.Content, "\n")
+	if len(lines) > 24 {
+		t.Fatalf("view has %d lines, terminal height is 24", len(lines))
+	}
+	plain := stripANSI(view.Content)
+	if !strings.Contains(plain, "╯") {
+		t.Fatalf("input panel bottom border is off screen:\n%s", plain)
+	}
+}
+
 func TestReadURIListFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "截图 one.png")

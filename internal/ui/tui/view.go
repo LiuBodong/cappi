@@ -159,6 +159,14 @@ func (m *Model) editorCursor(prefixLines, editorLine int) *tea.Cursor {
 	if cursor == nil {
 		return nil
 	}
+	// 滚轮把输入框滚离光标时，光标不在可见区域，不显示。
+	height := m.editor.Height()
+	if height < 1 {
+		height = 1
+	}
+	if cursor.Position.Y < 0 || cursor.Position.Y >= height {
+		return nil
+	}
 	// 面板内容行以 "│ " 开头。
 	cursor.Position.X += 2
 	cursor.Position.Y += prefixLines + editorLine

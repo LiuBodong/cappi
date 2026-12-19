@@ -3,6 +3,8 @@ package tui
 import (
 	"testing"
 
+	"charm.land/bubbletea/v2"
+
 	"cappi/internal/agent"
 	"cappi/internal/config"
 	"cappi/internal/prompt"
@@ -45,14 +47,44 @@ func TestPaletteFiltersCommands(t *testing.T) {
 	if len(items) == 0 {
 		t.Fatal("no palette items for /")
 	}
-	if !hasPaletteItem(items, "/skill:pdf-tools") {
-		t.Fatalf("missing skill command in %v", labels(items))
+	if hasPaletteItem(items, "/skill:pdf-tools") {
+		t.Fatalf("skill commands should not appear in palette: %v", labels(items))
 	}
 
 	m.editor.SetValue("/sk")
 	items = m.paletteItems()
-	if len(items) != 2 || !hasPaletteItem(items, "/skill:pdf-tools") {
-		t.Fatalf("expected /skills and /skill:pdf-tools for /sk, got %v", labels(items))
+	if len(items) != 2 || !hasPaletteItem(items, "/skills") || !hasPaletteItem(items, "/skill:") {
+		t.Fatalf("expected /skills and /skill: for /sk, got %v", labels(items))
+	}
+
+	m.editor.SetValue("/skills")
+	items = m.paletteItems()
+	if len(items) != 1 || items[0].value != "/skills" {
+		t.Fatalf("exact /skills should only show itself, got %v", labels(items))
+	}
+
+	m.editor.SetValue("/skill")
+	items = m.paletteItems()
+	if len(items) != 2 || !hasPaletteItem(items, "/skills") || !hasPaletteItem(items, "/skill:") {
+		t.Fatalf("/skill should show /skills and /skill:, got %v", labels(items))
+	}
+
+	m.editor.SetValue("/skill:")
+	items = m.paletteItems()
+	if len(items) != 1 || items[0].value != "/skill:pdf-tools" {
+		t.Fatalf("/skill: should list skills, got %v", labels(items))
+	}
+
+	// 选择 /skill: 补全项只填充前缀并展开技能，不会发送消息。
+	m.editor.SetValue("/sk")
+	m.paletteIndex = 1
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil || m.editor.Value() != "/skill:" || m.running {
+		t.Fatalf("enter on /skill: should complete prefix: value=%q running=%v cmd=%v", m.editor.Value(), m.running, cmd != nil)
+	}
+	items = m.paletteItems()
+	if len(items) != 1 || items[0].value != "/skill:pdf-tools" {
+		t.Fatalf("after completion expected skills, got %v", labels(items))
 	}
 
 	m.editor.SetValue("/nonsense")

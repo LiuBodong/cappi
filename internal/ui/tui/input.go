@@ -142,6 +142,13 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case ActionSend:
 			if paletteOpen {
 				item := items[clampInt(m.paletteIndex, 0, len(items)-1)]
+				if item.complete {
+					m.editor.SetValue(item.value)
+					m.editor.MoveToEnd()
+					m.paletteIndex = 0
+					m.layout()
+					return m, nil
+				}
 				m.editor.Reset()
 				m.paletteIndex = 0
 				cmd := m.executeInput(item.value)
@@ -178,7 +185,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if paletteOpen {
 				item := items[clampInt(m.paletteIndex, 0, len(items)-1)]
 				m.editor.SetValue(item.value)
-				if !item.arg {
+				if !item.arg && !item.complete {
 					m.editor.InsertString(" ")
 				}
 				m.paletteIndex = 0
@@ -297,6 +304,9 @@ func (m *Model) recallHistory(direction int) {
 		} else {
 			return
 		}
+	} else if direction < 0 && m.historyIndex == 0 {
+		// 已到第一条，继续向上不再重新载入，避免光标被重置回末尾。
+		return
 	} else {
 		m.historyIndex += direction
 		if m.historyIndex >= len(m.history) {
@@ -304,9 +314,6 @@ func (m *Model) recallHistory(direction int) {
 			m.editor.Reset()
 			m.layout()
 			return
-		}
-		if m.historyIndex < 0 {
-			m.historyIndex = 0
 		}
 	}
 	m.editor.SetValue(m.history[m.historyIndex])

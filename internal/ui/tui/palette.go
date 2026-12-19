@@ -15,10 +15,11 @@ type command struct {
 }
 
 type paletteItem struct {
-	value string
-	label string
-	desc  string
-	arg   bool
+	value    string
+	label    string
+	desc     string
+	arg      bool
+	complete bool
 }
 
 const paletteMax = 8
@@ -107,7 +108,20 @@ func (m *Model) paletteItems() []paletteItem {
 
 	items := make([]paletteItem, 0)
 	for _, cmd := range m.commands() {
+		// 技能命令只在输入 /skill: 前缀后才列出。
+		if strings.HasPrefix(cmd.name, "skill:") && !strings.HasPrefix(body, "skill:") {
+			continue
+		}
 		items = append(items, paletteItem{value: "/" + cmd.name, label: "/" + cmd.name, desc: cmd.desc})
+	}
+	if !strings.HasPrefix(body, "skill:") && len(m.cfg.Skills) > 0 {
+		items = append(items, paletteItem{value: "/skill:", label: "/skill:", desc: "调用技能", complete: true})
+	}
+	// 完整输入命令名时只保留精确匹配。
+	for _, item := range items {
+		if !item.complete && item.value == "/"+body {
+			return []paletteItem{item}
+		}
 	}
 	return filterPalette(items, body)
 }
