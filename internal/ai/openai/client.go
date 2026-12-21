@@ -22,13 +22,17 @@ type Config struct {
 	BaseURL                 string
 	Model                   string
 	MaxTokens               int
-	Temperature             float64
-	MaxTokensField          string // max_completion_tokens 或 max_tokens
+	Temperature             *float64 // nil 表示不发送，由服务端决定
+	Stream                  *bool    // nil 或 true 走流式，false 走非流式
+	MaxTokensField          string   // max_completion_tokens 或 max_tokens
 	StreamUsage             bool
 	Reasoning               bool
 	NonNullAssistantContent bool
 	ToolResultName          bool
 	ExtraHeaders            map[string]string
+	ExtraBody               map[string]json.RawMessage
+	ThinkingPath            string // 思考参数路径，缺省 reasoning_effort
+	ThinkingLevels          map[string]json.RawMessage
 }
 
 type Client struct {
@@ -48,10 +52,13 @@ func New(cfg Config) *Client {
 }
 
 func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta)) (ai.Message, error) {
+	streaming := c.cfg.Stream == nil || *c.cfg.Stream
 	params := oai.ChatCompletionNewParams{
-		Model:       shared.ChatModel(c.cfg.Model),
-		Messages:    toMessages(req, c.cfg),
-		Temperature: oai.Float(c.cfg.Temperature),
+		Model:    shared.ChatModel(c.cfg.Model),
+		Messages: toMessages(req, c.cfg),
+	}
+	if c.cfg.Temperature != nil {
+		params.Temperature = oai.Float(*c.cfg.Temperature)
 	}
 	if len(req.Tools) > 0 {
 		tools, err := toTools(req.Tools)
@@ -70,13 +77,17 @@ func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta
 	} else {
 		params.MaxCompletionTokens = oai.Int(int64(maxTokens))
 	}
-	if c.cfg.StreamUsage {
+	if streaming && c.cfg.StreamUsage {
 		params.StreamOptions = oai.ChatCompletionStreamOptionsParam{
 			IncludeUsage: oai.Bool(true),
 		}
 	}
-	if req.ReasoningEffort != "" {
-		params.ReasoningEffort = shared.ReasoningEffort(req.ReasoningEffort)
+	if extra := c.customParams(req); len(extra) > 0 {
+		params.SetExtraFields(extra)
+	}
+
+	if !streaming {
+		return c.chatOnce(ctx, params, onDelta)
 	}
 
 	stream := c.completions.NewStreaming(ctx, params)
@@ -197,6 +208,148 @@ func (c *Client) Chat(ctx context.Context, req ai.Request, onDelta func(ai.Delta
 		}
 	}
 	return msg, nil
+}
+
+// chatOnce 走非流式请求，解析完整响应后在回调里按顺序补发一次 delta，
+// 保持与流式路径相同的 UI 事件顺序。
+func (c *Client) chatOnce(ctx context.Context, params oai.ChatCompletionNewParams, onDelta func(ai.Delta)) (ai.Message, error) {
+	resp, err := c.completions.New(ctx, params)
+	if err != nil {
+		return ai.Message{}, mapError(err)
+	}
+	msg := ai.Message{
+		Role:      ai.RoleAssistant,
+		Timestamp: time.Now().UnixMilli(),
+	}
+	if resp.Usage.TotalTokens > 0 {
+		msg.Usage = ai.Usage{
+			Input:     int(resp.Usage.PromptTokens),
+			Output:    int(resp.Usage.CompletionTokens),
+			CacheRead: int(resp.Usage.PromptTokensDetails.CachedTokens),
+			Total:     int(resp.Usage.TotalTokens),
+		}
+	}
+	if len(resp.Choices) == 0 {
+		msg.StopReason = ai.StopStop
+		return msg, nil
+	}
+	choice := resp.Choices[0]
+	message := choice.Message
+
+	thinkingText, thinkingField := thinkingContent(message, c.cfg.Reasoning)
+	if thinkingText != "" {
+		msg.Content = append(msg.Content, ai.Block{Type: ai.BlockThinking, Text: thinkingText, Signature: thinkingField})
+	}
+	if message.Content != "" {
+		msg.Content = append(msg.Content, ai.Block{Type: ai.BlockText, Text: message.Content})
+	}
+
+	var toolIndex int
+	for _, tc := range message.ToolCalls {
+		if tc.Type != "" && tc.Type != "function" {
+			continue
+		}
+		msg.Content = append(msg.Content, ai.Block{
+			Type: ai.BlockToolCall,
+			ToolCall: &ai.ToolCall{
+				ID:        tc.ID,
+				Name:      tc.Function.Name,
+				Arguments: json.RawMessage(tc.Function.Arguments),
+			},
+		})
+		toolIndex++
+	}
+	msg.StopReason = mapStopReason(choice.FinishReason, toolIndex > 0)
+
+	if onDelta != nil {
+		if thinkingText != "" {
+			onDelta(ai.Delta{Kind: ai.DeltaThinking, Text: thinkingText})
+		}
+		if message.Content != "" {
+			onDelta(ai.Delta{Kind: ai.DeltaText, Text: message.Content})
+		}
+		var i int
+		for _, tc := range message.ToolCalls {
+			if tc.Type != "" && tc.Type != "function" {
+				continue
+			}
+			onDelta(ai.Delta{Kind: ai.DeltaToolArgs, Index: i, Text: tc.Function.Arguments})
+			i++
+		}
+	}
+	return msg, nil
+}
+
+// thinkingContent 从非流式响应的额外字段里提取思维链，兼容 reasoning_content 与 reasoning。
+func thinkingContent(message oai.ChatCompletionMessage, enabled bool) (string, string) {
+	if !enabled {
+		return "", ""
+	}
+	for _, key := range []string{"reasoning_content", "reasoning"} {
+		f, ok := message.JSON.ExtraFields[key]
+		if !ok {
+			continue
+		}
+		var s string
+		if json.Unmarshal([]byte(f.Raw()), &s) == nil && s != "" {
+			return s, key
+		}
+	}
+	return "", ""
+}
+
+// customParams 合并静态 extraBody 与当前思考等级对应的参数，
+// 思考参数后写入，路径相同则覆盖 extraBody 的值。
+func (c *Client) customParams(req ai.Request) map[string]any {
+	extra := make(map[string]any, len(c.cfg.ExtraBody)+1)
+	for key, raw := range c.cfg.ExtraBody {
+		var value any
+		if err := json.Unmarshal(raw, &value); err != nil {
+			continue
+		}
+		extra[key] = value
+	}
+	if req.ThinkingLevel != "" && len(c.cfg.ThinkingLevels) > 0 {
+		if raw, ok := c.cfg.ThinkingLevels[req.ThinkingLevel]; ok && len(raw) > 0 {
+			var value any
+			if err := json.Unmarshal(raw, &value); err == nil {
+				path := c.cfg.ThinkingPath
+				if path == "" {
+					path = "reasoning_effort"
+				}
+				setPath(extra, path, value)
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	return extra
+}
+
+// setPath 把 value 写到点号分隔的路径上，中间缺失的层级自动创建为对象。
+func setPath(target map[string]any, path string, value any) {
+	parts := strings.Split(path, ".")
+	if len(parts) == 0 {
+		return
+	}
+	cur := target
+	for _, part := range parts[:len(parts)-1] {
+		if part == "" {
+			continue
+		}
+		next, ok := cur[part].(map[string]any)
+		if !ok {
+			next = make(map[string]any)
+			cur[part] = next
+		}
+		cur = next
+	}
+	last := parts[len(parts)-1]
+	if last == "" {
+		return
+	}
+	cur[last] = value
 }
 
 type toolCallAcc struct {

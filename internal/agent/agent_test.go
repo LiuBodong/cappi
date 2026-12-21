@@ -159,16 +159,23 @@ func TestAgentMaxTurns(t *testing.T) {
 	}
 }
 
-func strptr(s string) *string { return &s }
+func rawLevels(levels map[string]string) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(levels))
+	for name, value := range levels {
+		raw, _ := json.Marshal(value)
+		out[name] = raw
+	}
+	return out
+}
 
 func TestAgentThinkingEffort(t *testing.T) {
 	provider := &scriptedProvider{replies: []ai.Message{assistantText("a"), assistantText("b")}}
 	ag := New(provider, tools.NewRegistry(), "sys", 100, 5)
-	ag.ConfigureThinking("low", map[string]*string{
-		"off":  strptr("none"),
-		"low":  strptr("low"),
-		"high": strptr("high"),
-	})
+	ag.ConfigureThinking("low", rawLevels(map[string]string{
+		"off":  "none",
+		"low":  "low",
+		"high": "high",
+	}))
 
 	if ag.ThinkingLevel() != "low" {
 		t.Fatalf("level = %q", ag.ThinkingLevel())
@@ -176,7 +183,7 @@ func TestAgentThinkingEffort(t *testing.T) {
 	if _, err := ag.Run(context.Background(), "one"); err != nil {
 		t.Fatal(err)
 	}
-	if got := provider.requests[0].ReasoningEffort; got != "low" {
+	if got := provider.requests[0].ThinkingLevel; got != "low" {
 		t.Fatalf("effort = %q", got)
 	}
 
@@ -186,7 +193,7 @@ func TestAgentThinkingEffort(t *testing.T) {
 	if _, err := ag.Run(context.Background(), "two"); err != nil {
 		t.Fatal(err)
 	}
-	if got := provider.requests[1].ReasoningEffort; got != "high" {
+	if got := provider.requests[1].ThinkingLevel; got != "high" {
 		t.Fatalf("effort = %q", got)
 	}
 
@@ -196,8 +203,8 @@ func TestAgentThinkingEffort(t *testing.T) {
 	if err := ag.SetThinkingLevel("off"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ag.reasoningEffort(); got != "none" {
-		t.Fatalf("off effort = %q", got)
+	if got := ag.thinkingLevelName(); got != "off" {
+		t.Fatalf("off level = %q", got)
 	}
 }
 
@@ -207,7 +214,7 @@ func TestAgentThinkingDefaultOnWithoutMap(t *testing.T) {
 	if ag.ThinkingLevel() != "on" {
 		t.Fatalf("level = %q", ag.ThinkingLevel())
 	}
-	if got := ag.reasoningEffort(); got != "" {
+	if got := ag.thinkingLevelName(); got != "" {
 		t.Fatalf("effort = %q", got)
 	}
 	if levels := ag.AvailableThinkingLevels(); len(levels) != 1 || levels[0] != "on" {
@@ -223,10 +230,10 @@ func TestAgentThinkingDefaultOnWithoutMap(t *testing.T) {
 
 func TestAgentThinkingOffRequiresMapping(t *testing.T) {
 	ag := New(&scriptedProvider{}, tools.NewRegistry(), "sys", 100, 5)
-	levels := map[string]*string{
-		"low":  strptr("low"),
-		"high": strptr("high"),
-	}
+	levels := rawLevels(map[string]string{
+		"low":  "low",
+		"high": "high",
+	})
 	ag.ConfigureThinking("low", levels)
 	for _, level := range ag.AvailableThinkingLevels() {
 		if level == "off" {
@@ -242,17 +249,17 @@ func TestAgentThinkingOffRequiresMapping(t *testing.T) {
 
 	// 配置默认值是 off 时也不能静默留在 off，要回落到可用等级。
 	ag.ConfigureThinking("off", levels)
-	if ag.ThinkingLevel() != "low" || ag.reasoningEffort() != "low" {
-		t.Fatalf("fallback level=%q effort=%q, want low", ag.ThinkingLevel(), ag.reasoningEffort())
+	if ag.ThinkingLevel() != "low" || ag.thinkingLevelName() != "low" {
+		t.Fatalf("fallback level=%q levelName=%q, want low", ag.ThinkingLevel(), ag.thinkingLevelName())
 	}
 
 	// 空字符串映射同样不能算支持 off。
-	ag.ConfigureThinking("off", map[string]*string{
-		"off": strptr(""),
-		"low": strptr("low"),
-	})
-	if ag.ThinkingLevel() != "low" || ag.reasoningEffort() != "low" {
-		t.Fatalf("empty off mapping level=%q effort=%q, want low", ag.ThinkingLevel(), ag.reasoningEffort())
+	ag.ConfigureThinking("off", rawLevels(map[string]string{
+		"off": "",
+		"low": "low",
+	}))
+	if ag.ThinkingLevel() != "low" || ag.thinkingLevelName() != "low" {
+		t.Fatalf("empty off mapping level=%q levelName=%q, want low", ag.ThinkingLevel(), ag.thinkingLevelName())
 	}
 }
 
@@ -475,13 +482,12 @@ func TestAgentSetModel(t *testing.T) {
 
 	ag := New(oldProvider, tools.NewRegistry(), "sys", 100, 5)
 	ag.AttachSession(mem)
-	low := "low"
 	if err := ag.SetModel(newProvider, ModelConfig{
-		Provider:         "p",
-		ID:               "m2",
-		MaxTokens:        200,
-		ContextWindow:    1000,
-		ThinkingLevelMap: map[string]*string{"low": &low},
+		Provider:       "p",
+		ID:             "m2",
+		MaxTokens:      200,
+		ContextWindow:  1000,
+		ThinkingLevels: rawLevels(map[string]string{"low": "low"}),
 	}, "low"); err != nil {
 		t.Fatal(err)
 	}

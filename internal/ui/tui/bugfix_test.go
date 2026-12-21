@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -42,10 +43,12 @@ func TestReseedRestoresLastAssistant(t *testing.T) {
 }
 
 func TestCommandsBlockedWhileRunning(t *testing.T) {
-	low, high := "low", "high"
 	ag := agent.New(&fakeProvider{}, tools.NewRegistry(), "", 1024, 10)
 	ag.AttachSession(session.NewMemory())
-	ag.ConfigureThinking("low", map[string]*string{"low": &low, "high": &high})
+	ag.ConfigureThinking("low", map[string]json.RawMessage{
+		"low":  json.RawMessage("\"low\""),
+		"high": json.RawMessage("\"high\""),
+	})
 
 	switches := 0
 	m := testModel(t, Config{

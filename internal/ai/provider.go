@@ -14,11 +14,11 @@ type Provider interface {
 }
 
 type Request struct {
-	System          string
-	Messages        []Message
-	Tools           []ToolDeclaration
-	MaxTokens       int
-	ReasoningEffort string
+	System        string
+	Messages      []Message
+	Tools         []ToolDeclaration
+	MaxTokens     int
+	ThinkingLevel string
 }
 
 type ToolDeclaration struct {

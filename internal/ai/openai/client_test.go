@@ -199,12 +199,13 @@ func TestChatSendsExpectedRequest(t *testing.T) {
 		MaxTokens:      128,
 		MaxTokensField: "max_tokens",
 		StreamUsage:    true,
+		ThinkingLevels: map[string]json.RawMessage{"low": json.RawMessage("\"low\"")},
 	})
 	if _, err := client.Chat(context.Background(), ai.Request{
-		System:          "sys",
-		Messages:        []ai.Message{ai.UserMessage("hi")},
-		MaxTokens:       64,
-		ReasoningEffort: "low",
+		System:        "sys",
+		Messages:      []ai.Message{ai.UserMessage("hi")},
+		MaxTokens:     64,
+		ThinkingLevel: "low",
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +221,9 @@ func TestChatSendsExpectedRequest(t *testing.T) {
 	}
 	if body["stream"] != true {
 		t.Fatalf("stream = %v", body["stream"])
+	}
+	if _, ok := body["temperature"]; ok {
+		t.Fatalf("temperature should be absent when unset: %v", body["temperature"])
 	}
 	if body["reasoning_effort"] != "low" {
 		t.Fatalf("reasoning_effort = %v", body["reasoning_effort"])
@@ -423,6 +427,126 @@ func TestChatSendsToolsAndToolMessages(t *testing.T) {
 	toolMsg, _ := msgs[2].(map[string]any)
 	if toolMsg["role"] != "tool" || toolMsg["tool_call_id"] != "call_1" || toolMsg["content"] != "hello" {
 		t.Fatalf("tool message = %v", toolMsg)
+	}
+}
+
+func TestChatCustomParamsAndTemperature(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	temp := 0.0
+	client := New(Config{
+		APIKey:         "test",
+		BaseURL:        srv.URL + "/v1",
+		Model:          "test-model",
+		MaxTokens:      128,
+		MaxTokensField: "max_completion_tokens",
+		Temperature:    &temp,
+		ExtraBody: map[string]json.RawMessage{
+			"top_k":                json.RawMessage("40"),
+			"chat_template_kwargs": json.RawMessage(`{"foo":1}`),
+		},
+		ThinkingPath: "chat_template_kwargs.thinking",
+		ThinkingLevels: map[string]json.RawMessage{
+			"low": json.RawMessage("1024"),
+		},
+	})
+	if _, err := client.Chat(context.Background(), ai.Request{
+		Messages:      []ai.Message{ai.UserMessage("hi")},
+		ThinkingLevel: "low",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if body["temperature"] != float64(0) {
+		t.Fatalf("temperature = %v", body["temperature"])
+	}
+	if body["top_k"] != float64(40) {
+		t.Fatalf("top_k = %v", body["top_k"])
+	}
+	kwargs, _ := body["chat_template_kwargs"].(map[string]any)
+	if kwargs == nil || kwargs["foo"] != float64(1) || kwargs["thinking"] != float64(1024) {
+		t.Fatalf("chat_template_kwargs = %v", body["chat_template_kwargs"])
+	}
+}
+
+func TestChatNonStreaming(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{
+			"id":"c1","object":"chat.completion","created":1,"model":"test",
+			"choices":[{
+				"index":0,
+				"finish_reason":"tool_calls",
+				"message":{
+					"role":"assistant",
+					"content":"hello",
+					"reasoning_content":"think",
+					"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]
+				}
+			}],
+			"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":2}}
+		}`)
+	}))
+	defer srv.Close()
+
+	stream := false
+	client := New(Config{
+		APIKey:         "test",
+		BaseURL:        srv.URL + "/v1",
+		Model:          "test-model",
+		MaxTokens:      128,
+		MaxTokensField: "max_completion_tokens",
+		StreamUsage:    true,
+		Reasoning:      true,
+		Stream:         &stream,
+	})
+	var deltas []ai.Delta
+	msg, err := client.Chat(context.Background(), ai.Request{
+		Messages: []ai.Message{ai.UserMessage("hi")},
+	}, func(d ai.Delta) {
+		deltas = append(deltas, d)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["stream_options"]; ok {
+		t.Fatalf("stream_options should be absent for non-streaming: %v", body["stream_options"])
+	}
+	if msg.Text() != "hello" {
+		t.Fatalf("text = %q", msg.Text())
+	}
+	if msg.StopReason != ai.StopToolCalls {
+		t.Fatalf("stop = %q", msg.StopReason)
+	}
+	if msg.Usage.Total != 15 || msg.Usage.CacheRead != 2 {
+		t.Fatalf("usage = %+v", msg.Usage)
+	}
+	var thinking string
+	for _, block := range msg.Content {
+		if block.Type == ai.BlockThinking {
+			thinking = block.Text
+		}
+	}
+	if thinking != "think" {
+		t.Fatalf("thinking = %q", thinking)
+	}
+	calls := msg.ToolCalls()
+	if len(calls) != 1 || calls[0].ID != "call_1" || calls[0].Name != "read" {
+		t.Fatalf("tool calls = %+v", calls)
+	}
+	if len(deltas) != 3 || deltas[0].Kind != ai.DeltaThinking || deltas[1].Kind != ai.DeltaText || deltas[2].Kind != ai.DeltaToolArgs {
+		t.Fatalf("deltas = %+v", deltas)
 	}
 }
 

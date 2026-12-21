@@ -59,11 +59,11 @@ type Retry struct {
 }
 
 type ModelConfig struct {
-	Provider         string
-	ID               string
-	MaxTokens        int
-	ContextWindow    int
-	ThinkingLevelMap map[string]*string
+	Provider       string
+	ID             string
+	MaxTokens      int
+	ContextWindow  int
+	ThinkingLevels map[string]json.RawMessage
 }
 
 type Agent struct {
@@ -76,7 +76,7 @@ type Agent struct {
 	history        []ai.Message
 	sess           Session
 	thinkingLevel  string
-	thinkingLevels map[string]string
+	thinkingLevels map[string]json.RawMessage
 
 	compactEnabled   bool
 	autoCompact      bool
@@ -151,26 +151,39 @@ func (a *Agent) ConfigureRetry(cfg Retry) {
 	}
 }
 
-// ConfigureThinking 把 config 里的等级和模型的 thinkingLevelMap 装进 agent。
-// 等级不可用时退回默认值；没有 map 时默认 "on"（显示模型自带的思考）。
-// 只有 map 里存在非空映射的等级才算可用，避免选择 "off" 后不发字段却显示已关闭。
-func (a *Agent) ConfigureThinking(level string, levelMap map[string]*string) {
+// ConfigureThinking 把 config 里的等级和模型的思考等级映射装进 agent。
+// 等级不可用时退回默认值；没有映射时默认 "on"（显示模型自带的思考）。
+// 只有存在非空映射的等级才算可用，避免选择 "off" 后不发字段却显示已关闭。
+func (a *Agent) ConfigureThinking(level string, levels map[string]json.RawMessage) {
 	a.runMu.Lock()
 	defer a.runMu.Unlock()
-	a.configureThinkingLocked(level, levelMap)
+	a.configureThinkingLocked(level, levels)
 }
 
-func (a *Agent) configureThinkingLocked(level string, levelMap map[string]*string) {
-	a.thinkingLevels = make(map[string]string, len(levelMap))
-	for name, value := range levelMap {
-		if value != nil && *value != "" {
-			a.thinkingLevels[name] = *value
+func (a *Agent) configureThinkingLocked(level string, levels map[string]json.RawMessage) {
+	a.thinkingLevels = make(map[string]json.RawMessage, len(levels))
+	for name, value := range levels {
+		if hasThinkingMapping(value) {
+			a.thinkingLevels[name] = value
 		}
 	}
 	if !a.thinkingAvailable(level) {
 		level = defaultThinkingLevel(a.thinkingLevels)
 	}
 	a.thinkingLevel = level
+}
+
+// hasThinkingMapping 判断某个等级的映射是否有效：空串、null、空原始值都视为未配置，
+// 数字/布尔等其他 JSON 值都算有效映射。
+func hasThinkingMapping(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s != ""
+	}
+	return true
 }
 
 func (a *Agent) ThinkingLevel() string {
@@ -212,7 +225,7 @@ func (a *Agent) thinkingAvailable(level string) bool {
 	return len(a.thinkingLevels) == 0 && level == "on"
 }
 
-func defaultThinkingLevel(levels map[string]string) string {
+func defaultThinkingLevel(levels map[string]json.RawMessage) string {
 	for _, name := range []string{"low", "medium", "high", "xhigh", "minimal", "max"} {
 		if _, ok := levels[name]; ok {
 			return name
@@ -224,11 +237,16 @@ func defaultThinkingLevel(levels map[string]string) string {
 	return "off"
 }
 
-func (a *Agent) reasoningEffort() string {
+// thinkingLevelName 返回当前要发给模型的思考等级名；没有对应映射时返回空串，
+// 由 provider 决定是否以及如何把这个等级转换成实际请求参数。
+func (a *Agent) thinkingLevelName() string {
 	if a.thinkingLevel == "" {
 		return ""
 	}
-	return a.thinkingLevels[a.thinkingLevel]
+	if _, ok := a.thinkingLevels[a.thinkingLevel]; !ok {
+		return ""
+	}
+	return a.thinkingLevel
 }
 
 func (a *Agent) ConfigureCompaction(cfg Compaction) {
@@ -385,7 +403,7 @@ func (a *Agent) applyModelLocked(provider ai.Provider, model ModelConfig, thinki
 	a.provider = provider
 	a.maxTokens = model.MaxTokens
 	a.contextWindow = model.ContextWindow
-	a.configureThinkingLocked(thinkingLevel, model.ThinkingLevelMap)
+	a.configureThinkingLocked(thinkingLevel, model.ThinkingLevels)
 	a.setLastInput(0)
 	a.lastRequestLen = 0
 }
@@ -779,11 +797,11 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 		a.emit(TurnStart{})
 
 		req := ai.Request{
-			System:          a.SystemPrompt(),
-			Messages:        a.history,
-			Tools:           a.registry.Declarations(),
-			MaxTokens:       a.maxTokens,
-			ReasoningEffort: a.reasoningEffort(),
+			System:        a.SystemPrompt(),
+			Messages:      a.history,
+			Tools:         a.registry.Declarations(),
+			MaxTokens:     a.maxTokens,
+			ThinkingLevel: a.thinkingLevelName(),
 		}
 		a.emit(MessageStart{Message: ai.Message{Role: ai.RoleAssistant}})
 		a.lastRequestLen = len(a.history)

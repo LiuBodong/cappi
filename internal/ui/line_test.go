@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -91,9 +92,9 @@ func ptr(s string) *string { return &s }
 
 func TestLineShowsThinkingAndToggle(t *testing.T) {
 	ag := agent.New(&thinkingProvider{}, tools.NewRegistry(), "sys", 100, 10)
-	ag.ConfigureThinking("low", map[string]*string{
-		"off": ptr("none"),
-		"low": ptr("low"),
+	ag.ConfigureThinking("low", map[string]json.RawMessage{
+		"off": json.RawMessage("\"none\""),
+		"low": json.RawMessage("\"low\""),
 	})
 	out := &bytes.Buffer{}
 	line := &Line{

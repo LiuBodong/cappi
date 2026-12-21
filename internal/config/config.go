@@ -30,7 +30,8 @@ type Model struct {
 	SupportsImages          bool              `json:"supportsImages"`
 	ContextWindow           int               `json:"contextWindow"`
 	MaxOutputTokens         int               `json:"maxOutputTokens"`
-	Temperature             float64           `json:"temperature"`
+	Temperature             *float64          `json:"temperature"`
+	Stream                  *bool             `json:"stream"`
 	MaxTokensField          string            `json:"maxTokensField"`
 	StreamUsage             bool              `json:"streamUsage"`
 	ReasoningContent        bool              `json:"reasoningContent"`
@@ -52,7 +53,6 @@ func Defaults() Config {
 			APIKeyEnv:        "OPENAI_API_KEY",
 			ContextWindow:    128000,
 			MaxOutputTokens:  16384,
-			Temperature:      0,
 			MaxTokensField:   "max_completion_tokens",
 			StreamUsage:      true,
 			ReasoningContent: true,

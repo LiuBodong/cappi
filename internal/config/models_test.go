@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,8 +47,8 @@ func TestResolveDefault(t *testing.T) {
 	if !rm.Reasoning || !rm.SupportsImages {
 		t.Fatalf("flags = %+v", rm)
 	}
-	if rm.ThinkingLevelMap["low"] == nil || *rm.ThinkingLevelMap["low"] != "low" {
-		t.Fatalf("thinking map = %+v", rm.ThinkingLevelMap)
+	if got := rm.ThinkingLevels["low"]; string(got) != "\"low\"" {
+		t.Fatalf("thinking levels = %+v", rm.ThinkingLevels)
 	}
 	if rm.APIKey != "key-1" {
 		t.Fatalf("api key = %q", rm.APIKey)
@@ -134,6 +135,87 @@ func TestResolveUnsupportedAPI(t *testing.T) {
 	_, err := mf.Resolve("")
 	if err == nil || !strings.Contains(err.Error(), "unsupported api") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func ptrFloat(v float64) *float64 { return &v }
+func ptrBool(v bool) *bool        { return &v }
+
+func TestResolveCustomParamsPriority(t *testing.T) {
+	mf := &ModelsFile{
+		Default: "p/m",
+		Providers: map[string]Provider{
+			"p": {
+				BaseURL:     "http://p/v1",
+				Temperature: ptrFloat(0.5),
+				Stream:      ptrBool(true),
+				ExtraBody: map[string]json.RawMessage{
+					"top_k":                json.RawMessage("40"),
+					"chat_template_kwargs": json.RawMessage(`{"foo":1,"bar":2}`),
+				},
+				ThinkingParam: &ThinkingParam{
+					Name:   "thinking_budget",
+					Values: map[string]json.RawMessage{"low": json.RawMessage("1024")},
+				},
+				Models: []ModelEntry{{
+					ID:               "m",
+					ThinkingLevelMap: map[string]*string{"off": ptr("none"), "low": ptr("low"), "high": ptr("high")},
+					Temperature:      ptrFloat(0),
+					Stream:           ptrBool(false),
+					ExtraBody: map[string]json.RawMessage{
+						"chat_template_kwargs": json.RawMessage(`{"bar":3}`),
+					},
+					ThinkingParam: &ThinkingParam{
+						Name:   "chat_template_kwargs.thinking",
+						Values: map[string]json.RawMessage{"high": json.RawMessage("true")},
+					},
+				}},
+			},
+		},
+	}
+	rm, err := mf.Resolve("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rm.ThinkingPath != "chat_template_kwargs.thinking" {
+		t.Fatalf("thinking path = %q", rm.ThinkingPath)
+	}
+	if string(rm.ThinkingLevels["low"]) != "1024" {
+		t.Fatalf("low = %s", rm.ThinkingLevels["low"])
+	}
+	if string(rm.ThinkingLevels["high"]) != "true" {
+		t.Fatalf("high = %s", rm.ThinkingLevels["high"])
+	}
+	if string(rm.ThinkingLevels["off"]) != "\"none\"" {
+		t.Fatalf("off = %s", rm.ThinkingLevels["off"])
+	}
+	if string(rm.ExtraBody["top_k"]) != "40" {
+		t.Fatalf("top_k = %s", rm.ExtraBody["top_k"])
+	}
+	if got := string(rm.ExtraBody["chat_template_kwargs"]); got != `{"bar":3,"foo":1}` {
+		t.Fatalf("merged extra body = %s", got)
+	}
+	if rm.Temperature == nil || *rm.Temperature != 0 {
+		t.Fatalf("temperature = %v", rm.Temperature)
+	}
+	if rm.Stream == nil || *rm.Stream {
+		t.Fatalf("stream = %v", rm.Stream)
+	}
+}
+
+func TestResolveCustomParamsDefaults(t *testing.T) {
+	rm, err := testModels().Resolve("p2/model-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rm.ThinkingPath != "reasoning_effort" {
+		t.Fatalf("thinking path = %q", rm.ThinkingPath)
+	}
+	if rm.Temperature != nil || rm.Stream != nil {
+		t.Fatalf("temperature=%v stream=%v, want nil", rm.Temperature, rm.Stream)
+	}
+	if rm.ExtraBody != nil || rm.ThinkingLevels != nil {
+		t.Fatalf("extra=%v levels=%v, want nil", rm.ExtraBody, rm.ThinkingLevels)
 	}
 }
 

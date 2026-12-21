@@ -79,13 +79,12 @@ func TestSetModelWaitsForRunningTurn(t *testing.T) {
 
 	modelDone := make(chan struct{})
 	go func() {
-		low := "low"
 		ag.ApplyModel(provider, ModelConfig{
-			Provider:         "p",
-			ID:               "m2",
-			MaxTokens:        100,
-			ContextWindow:    1000,
-			ThinkingLevelMap: map[string]*string{"low": &low},
+			Provider:       "p",
+			ID:             "m2",
+			MaxTokens:      100,
+			ContextWindow:  1000,
+			ThinkingLevels: rawLevels(map[string]string{"low": "low"}),
 		}, "low")
 		close(modelDone)
 	}()

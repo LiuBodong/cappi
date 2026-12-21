@@ -169,7 +169,7 @@ func run() error {
 				}
 			}
 			ag := agent.New(provider, registry, buildPrompt(model), model.MaxOutputTokens, cfg.MaxTurns)
-			ag.ConfigureThinking(cfg.ThinkingLevel, model.ThinkingLevelMap)
+			ag.ConfigureThinking(cfg.ThinkingLevel, model.ThinkingLevels)
 			ag.ConfigureQueue(cfg.SteeringMode, cfg.FollowUpMode)
 			ag.ConfigureCompaction(agent.Compaction{
 				Enabled:          cfg.Compaction.Enabled,
@@ -250,11 +250,11 @@ func run() error {
 					return tui.ModelInfo{}, err
 				}
 				if err := ag.SetModel(provider, agent.ModelConfig{
-					Provider:         resolved.Provider,
-					ID:               resolved.ModelID,
-					MaxTokens:        resolved.MaxOutputTokens,
-					ContextWindow:    resolved.ContextWindow,
-					ThinkingLevelMap: resolved.ThinkingLevelMap,
+					Provider:       resolved.Provider,
+					ID:             resolved.ModelID,
+					MaxTokens:      resolved.MaxOutputTokens,
+					ContextWindow:  resolved.ContextWindow,
+					ThinkingLevels: resolved.ThinkingLevels,
 				}, cfg.ThinkingLevel); err != nil {
 					return tui.ModelInfo{}, err
 				}
@@ -362,11 +362,11 @@ func run() error {
 					result.Warnings = append(result.Warnings, "model: "+err.Error()+" (keeping current provider)")
 				} else {
 					ag.ApplyModel(nextProvider, agent.ModelConfig{
-						Provider:         nextModel.Provider,
-						ID:               nextModel.ModelID,
-						MaxTokens:        nextModel.MaxOutputTokens,
-						ContextWindow:    nextModel.ContextWindow,
-						ThinkingLevelMap: nextModel.ThinkingLevelMap,
+						Provider:       nextModel.Provider,
+						ID:             nextModel.ModelID,
+						MaxTokens:      nextModel.MaxOutputTokens,
+						ContextWindow:  nextModel.ContextWindow,
+						ThinkingLevels: nextModel.ThinkingLevels,
 					}, nextCfg.ThinkingLevel)
 					model = nextModel
 					applyModel = nextModel
@@ -608,6 +608,8 @@ func resolveModel(cfg config.Config, models *config.ModelsFile, modelID, baseURL
 		BaseURL:         cfg.Model.BaseURL,
 		APIKey:          cfg.APIKey(),
 		Headers:         cfg.Model.ExtraHeaders,
+		Temperature:     cfg.Model.Temperature,
+		Stream:          cfg.Model.Stream,
 		ContextWindow:   cfg.Model.ContextWindow,
 		MaxOutputTokens: cfg.Model.MaxOutputTokens,
 		SupportsImages:  cfg.Model.SupportsImages,
@@ -685,18 +687,30 @@ func newProvider(model config.ResolvedModel, cfg config.Config) (*openai.Client,
 	if model.APIKey == "" {
 		return nil, fmt.Errorf("no API key for provider %q: set apiKey/apiKeyEnv in models.json or CAPPI_API_KEY", model.Provider)
 	}
+	temperature := model.Temperature
+	if temperature == nil {
+		temperature = cfg.Model.Temperature
+	}
+	stream := model.Stream
+	if stream == nil {
+		stream = cfg.Model.Stream
+	}
 	return openai.New(openai.Config{
 		APIKey:                  model.APIKey,
 		BaseURL:                 model.BaseURL,
 		Model:                   model.ModelID,
 		MaxTokens:               model.MaxOutputTokens,
-		Temperature:             cfg.Model.Temperature,
+		Temperature:             temperature,
+		Stream:                  stream,
 		MaxTokensField:          cfg.Model.MaxTokensField,
 		StreamUsage:             cfg.Model.StreamUsage,
 		Reasoning:               model.Reasoning,
 		NonNullAssistantContent: cfg.Model.NonNullAssistantContent,
 		ToolResultName:          cfg.Model.ToolResultName,
 		ExtraHeaders:            mergeHeaders(model.Headers, cfg.Model.ExtraHeaders),
+		ExtraBody:               model.ExtraBody,
+		ThinkingPath:            model.ThinkingPath,
+		ThinkingLevels:          model.ThinkingLevels,
 	}), nil
 }
 

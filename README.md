@@ -86,6 +86,64 @@ cmake --install build        # 可选：装到 ~/.local/bin（--prefix 可改）
 }
 ```
 
+### 请求参数与兼容配置
+
+`models.json` 的 provider 和 model 都可以配置下面这些请求参数，优先级是 **model > provider > `config.json` 的 `model` 段 > 内置默认**：
+
+- `temperature`：只有显式配置才会发送。不写就不发送（由服务端用默认值，推理模型通常要求这样）；写 `0` 会原样发送 0。
+- `stream`：默认 `true`；设为 `false` 时使用非流式请求。
+- `extraBody`：对象，原样合并进请求体，适合放 `top_k`、`chat_template_kwargs` 等非标准参数。provider 与 model 的 `extraBody` 会递归合并。
+- `thinkingParam`：解决思考强度参数与 OpenAI 不一致的问题。
+  - `name` 是参数名，支持点号路径（如 `chat_template_kwargs.thinking`），缺省是 `reasoning_effort`。
+  - `values` 把思考等级映射到任意 JSON 值（字符串、数字、布尔），例如 `{"off": 0, "low": 1024, "high": 8192}`。
+  - 只配置 `thinkingLevelMap` 时行为不变（发送字符串给 `reasoning_effort`）；两个都配时，`thinkingParam.values` 覆盖同名等级并补充额外等级。
+- `headers`：额外请求头，值支持 `$NAME` 环境变量。
+
+`config.json` 的 `model` 段是全局默认值，可配置的字段有：
+
+- `id`、`baseUrl`、`apiKeyEnv`：旧式单模型配置，被 `models.json` 取代；`baseUrl` 默认 `https://api.openai.com/v1`，`apiKeyEnv` 默认 `OPENAI_API_KEY`。
+- `contextWindow`（默认 128000）、`maxOutputTokens`（默认 16384）、`supportsImages`。
+- `temperature`、`stream`：同上面的语义，默认不发送 / `true`。
+- `maxTokensField`：默认 `max_completion_tokens`，老端点改 `max_tokens`。
+- `streamUsage`：默认 `true`，流式请求附带 `stream_options.include_usage`。
+- `reasoningContent`：默认 `true`，解析并回传响应里的 `reasoning_content` / `reasoning`。
+- `nonNullAssistantContent`：默认 `false`，端点不接受 assistant `content: null` 时打开。
+- `toolResultName`：默认 `false`，端点要求 tool 消息带 `name` 时打开。
+- `extraHeaders`：额外请求头，值支持 `$NAME` 环境变量。
+
+`api` 字段支持 `openai-completions` 和 `openai-compatible`，两者等价，都走 `/chat/completions`。
+
+思考强度参数不一致的两种常见配置。数值型 `thinking_budget`：
+
+```json
+{
+  "providers": {
+    "local": {
+      "baseUrl": "http://localhost:8000/v1",
+      "thinkingParam": {
+        "name": "thinking_budget",
+        "values": { "off": 0, "low": 1024, "high": 8192 }
+      },
+      "models": [{ "id": "qwen", "reasoning": true }]
+    }
+  }
+}
+```
+
+参数藏在嵌套对象里时用点号路径：
+
+```json
+{
+  "id": "qwen",
+  "reasoning": true,
+  "thinkingParam": {
+    "name": "chat_template_kwargs.thinking",
+    "values": { "off": false, "low": true }
+  },
+  "extraBody": { "top_k": 40 }
+}
+```
+
 ## 使用
 
 ```bash

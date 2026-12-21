@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -55,8 +56,10 @@ func TestModelPickerCtrlSSetsDefault(t *testing.T) {
 
 func TestThinkPickerCtrlSSetsDefault(t *testing.T) {
 	m := testModel(t, Config{Cwd: "/tmp"})
-	low, high := "low", "high"
-	m.cfg.Agent.ConfigureThinking("low", map[string]*string{"low": &low, "high": &high})
+	m.cfg.Agent.ConfigureThinking("low", map[string]json.RawMessage{
+		"low":  json.RawMessage("\"low\""),
+		"high": json.RawMessage("\"high\""),
+	})
 	var saved string
 	m.cfg.SetDefaultThinking = func(level string) error {
 		saved = level
