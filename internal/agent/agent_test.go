@@ -228,6 +228,36 @@ func TestAgentThinkingDefaultOnWithoutMap(t *testing.T) {
 	}
 }
 
+func TestAgentThinkingOnOffToggle(t *testing.T) {
+	// MiMo 这类开关模型：只有 on/off 两态映射，没有低中高档位。
+	levels := rawLevels(map[string]string{
+		"off": "disabled",
+		"on":  "enabled",
+	})
+	ag := New(&scriptedProvider{}, tools.NewRegistry(), "sys", 100, 5)
+	// 配置默认值 low 不在映射里，应回落到 on（模型默认开启思考）。
+	ag.ConfigureThinking("low", levels)
+
+	if ag.ThinkingLevel() != "on" {
+		t.Fatalf("level = %q, want on", ag.ThinkingLevel())
+	}
+	if got := ag.AvailableThinkingLevels(); len(got) != 2 || got[0] != "off" || got[1] != "on" {
+		t.Fatalf("levels = %v, want [off on]", got)
+	}
+	if err := ag.SetThinkingLevel("off"); err != nil {
+		t.Fatalf("select off: %v", err)
+	}
+	if got := ag.thinkingLevelName(); got != "off" {
+		t.Fatalf("off level = %q", got)
+	}
+	if err := ag.SetThinkingLevel("on"); err != nil {
+		t.Fatalf("select on: %v", err)
+	}
+	if got := ag.thinkingLevelName(); got != "on" {
+		t.Fatalf("on level = %q", got)
+	}
+}
+
 func TestAgentThinkingOffRequiresMapping(t *testing.T) {
 	ag := New(&scriptedProvider{}, tools.NewRegistry(), "sys", 100, 5)
 	levels := rawLevels(map[string]string{

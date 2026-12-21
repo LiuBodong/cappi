@@ -200,7 +200,9 @@ func (a *Agent) AvailableThinkingLevels() []string {
 			levels = append(levels, name)
 		}
 	}
-	if len(a.thinkingLevels) == 0 {
+	// "on" 表示不发送思考参数、沿用服务端默认。既要在无映射时兜底展示，
+	// 也要在配置里显式映射了 "on" 时展示（例如 MiMo 的 enabled/disabled 开关）。
+	if _, ok := a.thinkingLevels["on"]; ok || len(a.thinkingLevels) == 0 {
 		levels = append(levels, "on")
 	}
 	return levels
@@ -230,6 +232,11 @@ func defaultThinkingLevel(levels map[string]json.RawMessage) string {
 		if _, ok := levels[name]; ok {
 			return name
 		}
+	}
+	// 没有常规档位时，显式映射了 "on" 就用它（保持模型默认开启思考），
+	// 否则才退到 "off" 或完全无映射时的 "on"。
+	if _, ok := levels["on"]; ok {
+		return "on"
 	}
 	if _, ok := levels["off"]; !ok {
 		return "on"

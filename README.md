@@ -113,7 +113,7 @@ cmake --install build        # 可选：装到 ~/.local/bin（--prefix 可改）
 
 `api` 字段支持 `openai-completions` 和 `openai-compatible`，两者等价，都走 `/chat/completions`。
 
-思考强度参数不一致的两种常见配置。数值型 `thinking_budget`：
+思考强度参数不一致的三种常见配置。数值型 `thinking_budget`：
 
 ```json
 {
@@ -143,6 +143,36 @@ cmake --install build        # 可选：装到 ~/.local/bin（--prefix 可改）
   "extraBody": { "top_k": 40 }
 }
 ```
+
+只有"开 / 关"两态的模型（比如 Xiaomi MiMo）用 `on` / `off` 两个等级，分别映射到它要求的 `enabled` / `disabled`。这里的值是 JSON 字符串，所以在配置文件里要写成带引号的 `"\"enabled\""`。选 `on` 时发出 `{"thinking":{"type":"enabled"}}`，选 `off` 时发出 `{"thinking":{"type":"disabled"}}`；默认落在 `on`，跟模型默认开启思考一致，界面里用 `Shift+Tab` 切换。
+
+```json
+{
+  "default": "mimo/mimo-v2.6-pro",
+  "providers": {
+    "mimo": {
+      "baseUrl": "https://api.xiaomimimo.com/v1",
+      "apiKeyEnv": "MIMO_API_KEY",
+      "models": [
+        {
+          "id": "mimo-v2.6-pro",
+          "reasoning": true,
+          "maxTokens": 32768,
+          "thinkingParam": {
+            "name": "thinking.type",
+            "values": {
+              "off": "\"disabled\"",
+              "on":  "\"enabled\""
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+MiMo 开启深度思考后，`temperature` 和 `top_p` 会被服务端强制成默认值，所以这里不要配 `temperature`（cappi 默认也不发送）。`max_completion_tokens` 把思考过程也算在总长度里，因此 `maxTokens` 给大一些，避免回答被截断。
 
 ## 使用
 
