@@ -42,49 +42,53 @@ type ModelInfo struct {
 
 // ReloadResult 是 /reload 从磁盘重新加载的全部状态。
 type ReloadResult struct {
-	Skills        []prompt.Skill
-	Agents        []prompt.ProjectInstructions
-	Models        []ModelChoice
-	Model         *ModelInfo
-	UI            config.TUIConfig
-	Keymap        *Keymap
-	BranchSummary config.BranchSummary
-	MCP           *mcp.Runtime
-	Warnings      []string
+	Skills            []prompt.Skill
+	Agents            []prompt.ProjectInstructions
+	Models            []ModelChoice
+	Model             *ModelInfo
+	UI                config.TUIConfig
+	Keymap            *Keymap
+	BranchSummary     config.BranchSummary
+	CheckpointEnabled bool
+	MCP               *mcp.Runtime
+	Warnings          []string
 }
 
 type Config struct {
-	Version            string
-	Model              string
-	Provider           string
-	Cwd                string
-	Home               string
-	UserHome           string
-	ContextWindow      int
-	SupportsImages     bool
-	Cost               config.ModelCost
-	UI                 config.TUIConfig
-	BranchSummary      config.BranchSummary
-	Models             []ModelChoice
-	SwitchModel        func(selector string) (ModelInfo, error)
-	SetDefaultModel    func(selector string) error
-	SetDefaultThinking func(level string) error
-	Agent              *agent.Agent
-	Skills             []prompt.Skill
-	Agents             []prompt.ProjectInstructions
-	Diagnostics        []string
-	MCP                *mcp.Runtime
-	SetMCPEnabled      func(string, bool) error
-	Reload             func() ReloadResult
-	OnSettingsChange   func(config.TUIConfig)
+	Version              string
+	Model                string
+	Provider             string
+	Cwd                  string
+	Home                 string
+	UserHome             string
+	ContextWindow        int
+	SupportsImages       bool
+	Cost                 config.ModelCost
+	UI                   config.TUIConfig
+	BranchSummary        config.BranchSummary
+	CheckpointEnabled    bool
+	SetCheckpointEnabled func(bool) error
+	Models               []ModelChoice
+	SwitchModel          func(selector string) (ModelInfo, error)
+	SetDefaultModel      func(selector string) error
+	SetDefaultThinking   func(level string) error
+	Agent                *agent.Agent
+	Skills               []prompt.Skill
+	Agents               []prompt.ProjectInstructions
+	Diagnostics          []string
+	MCP                  *mcp.Runtime
+	SetMCPEnabled        func(string, bool) error
+	Reload               func() ReloadResult
+	OnSettingsChange     func(config.TUIConfig)
 }
 
 type Model struct {
-	cfg    Config
-	theme  Theme
-	ui     config.TUIConfig
-	glyphs IconGlyphs
-	keymap *Keymap
+	cfg               Config
+	theme             Theme
+	ui                config.TUIConfig
+	checkpointEnabled bool
+	glyphs            IconGlyphs
+	keymap            *Keymap
 
 	width, height int
 
@@ -211,7 +215,7 @@ func newModel(cfg Config) *Model {
 	keymap, keymapWarnings := LoadKeymap(cfg.Home)
 	cfg.Diagnostics = append(cfg.Diagnostics, keymapWarnings...)
 
-	m := &Model{cfg: cfg, ui: cfg.UI, keymap: keymap}
+	m := &Model{cfg: cfg, ui: cfg.UI, keymap: keymap, checkpointEnabled: cfg.CheckpointEnabled}
 	m.glyphs = resolveGlyphs(cfg.UI.Icons.Mode)
 	m.hideThinking = cfg.UI.HideThinking
 	m.theme = themeFor(true)
@@ -391,24 +395,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyTurnDone(msg)
 		return m, m.refreshProject(true)
 
-	case forkSummaryDoneMsg:
-		m.status = ""
-		if msg.err != nil {
-			m.addError("fork: " + msg.err.Error())
-			return m, nil
-		}
-		m.blocks = nil
-		m.current = nil
-		m.historyBuf = ""
-		m.lastAssistant = ""
-		m.reseed()
-		if msg.before {
-			m.editor.SetValue(msg.editor)
-			m.addSuccess("已回退到该消息之前，可直接编辑并重新发送")
-		} else {
-			m.addSuccess(fmt.Sprintf("forked at %s (branch summary written)", msg.entry))
-		}
-		return m, nil
+	case rewindDoneMsg:
+		cmd := m.finishRewind(msg.result, msg.err, msg.editor, msg.before)
+		return m, cmd
 
 	case compactDoneMsg:
 		m.status = ""

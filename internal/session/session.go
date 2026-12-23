@@ -41,6 +41,9 @@ const (
 	EntryModelChange   EntryType = "model_change"
 	EntrySessionInfo   EntryType = "session_info"
 	EntryLabel         EntryType = "label"
+	// EntryFileCheckpoint 记录某个消息条目对应的工作区文件快照（Details["commit"]）。
+	// 它是旁路记录：不挂在 ParentID 消息链上，不移动 leaf，也不进入模型上下文。
+	EntryFileCheckpoint EntryType = "file_checkpoint"
 	// EntryLeaf 是只用于持久化当前 leaf 选择的元数据条目，不进入树和模型上下文。
 	EntryLeaf EntryType = "leaf"
 )
@@ -217,6 +220,26 @@ func (m *Manager) AppendSessionInfo(name string) error {
 
 // AppendLabel 给已有条目打标签，空标签表示清除。标签作为普通树节点追加，
 // 不改写历史；旧版本读到未知类型时会忽略，不影响上下文。
+// AppendFileCheckpoint 为指定消息条目记录一份工作区快照；不改变当前 leaf 和上下文。
+func (m *Manager) AppendFileCheckpoint(targetID string, details map[string]any) error {
+	if err := m.ensureFile(); err != nil {
+		return err
+	}
+	entry := Entry{
+		Type:      EntryFileCheckpoint,
+		ID:        newEntryID(),
+		ParentID:  nil,
+		Timestamp: now(),
+		TargetID:  targetID,
+		Details:   details,
+	}
+	if err := m.writeEntry(entry); err != nil {
+		return err
+	}
+	m.entries = append(m.entries, entry)
+	return nil
+}
+
 func (m *Manager) AppendLabel(targetID, label string) error {
 	if err := m.ensureFile(); err != nil {
 		return err
@@ -585,7 +608,9 @@ func (m *Manager) load() error {
 					}
 				} else {
 					m.entries = append(m.entries, entry)
-					m.leafID = entry.ID
+					if entry.Type != EntryFileCheckpoint {
+						m.leafID = entry.ID
+					}
 					if entry.Type == EntrySessionInfo {
 						m.name = entry.Name
 					}
@@ -647,6 +672,9 @@ func effectiveLeaf(entries []Entry) string {
 	for _, entry := range entries {
 		if entry.Type == EntryLeaf {
 			leaf = entry.TargetID
+			continue
+		}
+		if entry.Type == EntryFileCheckpoint {
 			continue
 		}
 		if entry.ID != "" {

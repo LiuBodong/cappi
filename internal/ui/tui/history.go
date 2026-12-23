@@ -39,6 +39,10 @@ func (m *Model) reseed() {
 				m.addFinal(&block{kind: blockNotice, text: interruptText})
 				continue
 			}
+			if strings.HasPrefix(strings.TrimSpace(text), workspaceTag) {
+				m.addFinal(&block{kind: blockNotice, text: workspaceNoticeTx})
+				continue
+			}
 			m.addFinal(&block{kind: blockUser, text: text})
 		case ai.RoleAssistant:
 			if text := msg.Text(); text != "" {

@@ -15,12 +15,18 @@ type Config struct {
 	FollowUpMode  string        `json:"followUpMode"`
 	Compaction    Compaction    `json:"compaction"`
 	BranchSummary BranchSummary `json:"branchSummary"`
+	Checkpoint    Checkpoint    `json:"checkpoint"`
 	MaxTurns      int           `json:"maxTurns"`
 }
 
 type BranchSummary struct {
 	Enabled    bool `json:"enabled"`
 	SkipPrompt bool `json:"skipPrompt"`
+}
+
+// Checkpoint 控制是否为会话自动记录 git 工作区快照（不影响 git 暂存区）。
+type Checkpoint struct {
+	Enabled bool `json:"enabled"`
 }
 
 type Model struct {
@@ -69,7 +75,8 @@ func Defaults() Config {
 			Enabled:    true,
 			SkipPrompt: false,
 		},
-		MaxTurns: 100,
+		Checkpoint: Checkpoint{Enabled: true},
+		MaxTurns:   100,
 	}
 }
 

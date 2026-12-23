@@ -23,9 +23,12 @@ type settingRow struct {
 	desc    string
 	getBool func() bool
 	setBool func(bool)
-	getStr  func() string
-	setStr  func(string)
-	options []string
+	// onToggle 用于保存在 tui.json 之外的开关（如 config.json 的 checkpoint.enabled）；
+	// 非空时由它自行持久化与报错，不再调用 saveSettings 写 tui.json。
+	onToggle func(bool)
+	getStr   func() string
+	setStr   func(string)
+	options  []string
 }
 
 type settingPage struct {
@@ -74,6 +77,23 @@ func (m *Model) settingPages() []settingPage {
 		choiceRow("工具视图", "compact 紧凑两行 / native 卡片", func() string { return ui.ToolView.Mode }, func(v string) { ui.ToolView.Mode = v }, "compact", "native"),
 		boolRow("渲染公式", "LaTeX 排成 Unicode，关闭后显示源码", func() bool { return ui.RenderMath }, func(v bool) { ui.RenderMath = v }),
 		boolRow("提示词包含模型名称", "在系统提示词中加入当前模型信息块", func() bool { return ui.ModelNameInPrompt }, func(v bool) { ui.ModelNameInPrompt = v }),
+		{kind: settingHeading, label: "回退与文件"},
+		{
+			kind:    settingToggle,
+			label:   "自动记录文件快照",
+			desc:    "写入 config.json 并立即生效：在 git 仓库记录工作区快照，回退对话时可选择还原文件",
+			getBool: func() bool { return m.checkpointEnabled },
+			setBool: func(v bool) { m.checkpointEnabled = v },
+			onToggle: func(next bool) {
+				if m.cfg.SetCheckpointEnabled != nil {
+					if err := m.cfg.SetCheckpointEnabled(next); err != nil {
+						m.addError("文件快照设置保存失败: " + err.Error())
+						return
+					}
+				}
+				m.checkpointEnabled = next
+			},
+		},
 	}}
 
 	appearance := settingPage{title: "外观", rows: []settingRow{
@@ -195,6 +215,10 @@ func (m *Model) handleSettingsKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		switch row.kind {
 		case settingToggle:
+			if row.onToggle != nil {
+				row.onToggle(!row.getBool())
+				return nil
+			}
 			row.setBool(!row.getBool())
 		case settingChoice:
 			current := row.getStr()

@@ -74,7 +74,13 @@ func (m *Model) openTree() tea.Cmd {
 	if m.rejectBusy() || m.rejectRunningShell() {
 		return nil
 	}
-	entries, leaf := m.cfg.Agent.Tree()
+	allEntries, leaf := m.cfg.Agent.Tree()
+	entries := make([]session.Entry, 0, len(allEntries))
+	for _, entry := range allEntries {
+		if entry.Type != session.EntryFileCheckpoint {
+			entries = append(entries, entry)
+		}
+	}
 	if len(entries) == 0 {
 		m.addWarn("empty session")
 		return nil
@@ -173,6 +179,10 @@ type visibleNode struct {
 }
 
 func (p *treePanel) visible(entry session.Entry) bool {
+	// 文件快照是旁路记录，不属于对话节点，任何过滤级别都不单独成行。
+	if entry.Type == session.EntryFileCheckpoint {
+		return false
+	}
 	if !p.matchFilter(entry) {
 		return false
 	}
@@ -559,7 +569,13 @@ func (p *treePanel) handleLabelKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 			m.addError(err.Error())
 			return nil
 		}
-		entries, leaf := m.cfg.Agent.Tree()
+		allEntries, leaf := m.cfg.Agent.Tree()
+		entries := make([]session.Entry, 0, len(allEntries))
+		for _, entry := range allEntries {
+			if entry.Type != session.EntryFileCheckpoint {
+				entries = append(entries, entry)
+			}
+		}
 		p.entries = entries
 		p.leafID = leaf
 		p.labels = session.CollectLabels(entries)
@@ -711,6 +727,9 @@ func treeMessageText(msg ai.Message) string {
 		if strings.HasPrefix(text, interruptTag) {
 			return "[" + interruptText + "]"
 		}
+		if strings.HasPrefix(text, workspaceTag) {
+			return "[" + workspaceNoticeTx + "]"
+		}
 		return truncate(firstLine(text), 200)
 	}
 	if calls := msg.ToolCalls(); len(calls) > 0 {
@@ -735,6 +754,9 @@ func treeCopyText(entry session.Entry) string {
 		if text := entry.Message.Text(); text != "" {
 			if strings.HasPrefix(strings.TrimSpace(text), interruptTag) {
 				return interruptText
+			}
+			if strings.HasPrefix(strings.TrimSpace(text), workspaceTag) {
+				return workspaceNoticeTx
 			}
 			return text
 		}

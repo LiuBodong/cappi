@@ -493,8 +493,8 @@ func (m *Model) cmdTree(string) tea.Cmd {
 	return m.openTree()
 }
 
-// performTreeRewind 从对话树回退。若目标是一条用户消息，leaf 移到它之前，
-// 并把原文放回输入框，方便直接编辑后重新发送（与 pi 的 /tree 行为一致）。
+// performTreeRewind 从对话树切换分支。若目标是一条用户消息，leaf 移到它之前，
+// 并把原文放回输入框；文件是否一起切换由用户在面板中选择（仅在磁盘与目标快照有差异时询问）。
 func (m *Model) performTreeRewind(entryID string) tea.Cmd {
 	entries, _ := m.cfg.Agent.Tree()
 	var target *session.Entry
@@ -511,51 +511,123 @@ func (m *Model) performTreeRewind(entryID string) tea.Cmd {
 	if before {
 		editor = target.Message.Text()
 	}
-	if m.cfg.BranchSummary.Enabled && !m.cfg.BranchSummary.SkipPrompt {
-		return m.confirmTreeRewind(entryID, before, editor)
-	}
-	return m.applyTreeRewind(entryID, before, editor)
+	plan := m.cfg.Agent.PlanRewind(entryID, before)
+	return m.promptRewind(entryID, before, editor, "", plan)
 }
 
-// confirmTreeRewind 询问是否把离开的分支压缩成摘要；默认不调用模型。
-func (m *Model) confirmTreeRewind(entry string, before bool, editor string) tea.Cmd {
-	items := []pickerItem{
-		{label: "No", desc: "直接切换分支", value: false},
-		{label: "Yes", desc: "先把离开的分支压缩成摘要", value: true},
-	}
-	m.picker = newPicker("总结离开的分支?", items, func(m *Model, item pickerItem) tea.Cmd {
-		if !item.value.(bool) {
-			return m.applyTreeRewind(entry, before, editor)
+type rewindChoice struct {
+	summary      bool
+	restoreFiles bool
+}
+
+// promptRewind 在磁盘与目标快照有差异时，把「是否连文件一起切换」和「是否总结分支」合并到一个面板里。
+// 没有文件差异时不额外打扰用户。
+func (m *Model) promptRewind(entryID string, before bool, editor, note string, plan agent.RewindPlan) tea.Cmd {
+	wantSummary := m.cfg.BranchSummary.Enabled && !m.cfg.BranchSummary.SkipPrompt
+
+	if plan.Found && plan.NeedsFileChoice {
+		diffCount := len(plan.ChangedPaths)
+		items := []pickerItem{
+			{
+				label: "仅切换对话",
+				desc:  fmt.Sprintf("保留当前文件（%d 个文件与目标快照不同），并把差异告诉模型", diffCount),
+				value: rewindChoice{summary: false, restoreFiles: false},
+			},
+			{
+				label: "对话和文件一起切换",
+				desc:  fmt.Sprintf("把文件还原到目标快照（%d 个文件有差异；当前状态会先存快照）", diffCount),
+				value: rewindChoice{summary: false, restoreFiles: true},
+			},
 		}
-		m.status = "summarizing branch"
-		m.finishCurrent()
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			var summary string
-			var err error
-			if before {
-				summary, err = m.cfg.Agent.ForkBeforeSummary(ctx, entry, "")
-			} else {
-				summary, err = m.cfg.Agent.ForkSummary(ctx, entry, "")
+		if wantSummary {
+			items = append(items,
+				pickerItem{
+					label: "总结分支后仅切换对话",
+					desc:  "把离开的分支压缩成摘要；文件保持现状并告知模型差异",
+					value: rewindChoice{summary: true, restoreFiles: false},
+				},
+				pickerItem{
+					label: "总结分支后连文件一起切换",
+					desc:  "压缩离开分支的摘要，同时把文件还原到目标快照",
+					value: rewindChoice{summary: true, restoreFiles: true},
+				},
+			)
+		}
+		m.picker = newPicker("切换分支时如何处理磁盘文件？", items, func(m *Model, item pickerItem) tea.Cmd {
+			choice, ok := item.value.(rewindChoice)
+			if !ok {
+				return nil
 			}
-			return forkSummaryDoneMsg{entry: entry, summary: summary, err: err, editor: editor, before: before}
+			return m.executeRewind(agent.RewindRequest{
+				EntryID:      entryID,
+				Before:       before,
+				RestoreFiles: choice.restoreFiles,
+				WithSummary:  choice.summary,
+				SummaryNote:  note,
+			}, editor, before)
+		})
+		return nil
+	}
+
+	if wantSummary {
+		noDesc := "直接切换分支"
+		if len(plan.AbandonedPaths) > 0 || plan.AbandonedBash {
+			noDesc = "直接切换分支；文件保持现状，离开分支的改动会告知模型"
 		}
-	})
-	return nil
+		items := []pickerItem{
+			{label: "No", desc: noDesc, value: false},
+			{label: "Yes", desc: "先把离开的分支压缩成摘要", value: true},
+		}
+		m.picker = newPicker("总结离开的分支?", items, func(m *Model, item pickerItem) tea.Cmd {
+			withSummary, _ := item.value.(bool)
+			return m.executeRewind(agent.RewindRequest{
+				EntryID:      entryID,
+				Before:       before,
+				RestoreFiles: false,
+				WithSummary:  withSummary,
+				SummaryNote:  note,
+			}, editor, before)
+		})
+		return nil
+	}
+
+	return m.executeRewind(agent.RewindRequest{
+		EntryID:      entryID,
+		Before:       before,
+		RestoreFiles: false,
+		WithSummary:  false,
+		SummaryNote:  note,
+	}, editor, before)
 }
 
-// applyTreeRewind 移动 leaf 并重建转写区；before 为真时把原文放回输入框。
-func (m *Model) applyTreeRewind(entryID string, before bool, editor string) tea.Cmd {
-	var err error
-	if before {
-		err = m.cfg.Agent.ForkBefore(entryID)
-	} else {
-		err = m.cfg.Agent.Fork(entryID)
+type rewindDoneMsg struct {
+	result agent.RewindResult
+	err    error
+	editor string
+	before bool
+}
+
+func (m *Model) executeRewind(req agent.RewindRequest, editor string, before bool) tea.Cmd {
+	if !req.WithSummary {
+		res, err := m.cfg.Agent.Rewind(context.Background(), req)
+		return m.finishRewind(res, err, editor, before)
 	}
+	m.status = "summarizing branch"
+	m.finishCurrent()
+	ag := m.cfg.Agent
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		res, err := ag.Rewind(ctx, req)
+		return rewindDoneMsg{result: res, err: err, editor: editor, before: before}
+	}
+}
+
+func (m *Model) finishRewind(res agent.RewindResult, err error, editor string, before bool) tea.Cmd {
+	m.status = ""
 	if err != nil {
-		m.addError(err.Error())
-		return nil
+		m.addError("切换分支失败: " + err.Error())
+		return m.refreshProject(true)
 	}
 	m.blocks = nil
 	m.queue = m.cfg.Agent.QueueState()
@@ -565,21 +637,35 @@ func (m *Model) applyTreeRewind(entryID string, before bool, editor string) tea.
 	m.reseed()
 	if before {
 		m.editor.SetValue(editor)
-		m.addSuccess("已回退到该消息之前，可直接编辑并重新发送")
-	} else {
-		m.addSuccess("已切换分支")
+	}
+
+	switch {
+	case res.Restored:
+		if res.FilesRestored+res.FilesRemoved > 0 {
+			// reseed 之后追加一条可见记录，方便之后在转写区查到文件被回滚过。
+			detail := fmt.Sprintf("对话已切换，文件已还原到目标快照（写回 %d 个文件、移除 %d 个文件；切换前状态已自动留存快照）。",
+				res.FilesRestored, res.FilesRemoved)
+			if res.Summary != "" {
+				detail = "已总结离开的分支。" + detail
+			}
+			m.addInfo(detail)
+			m.addSuccess(fmt.Sprintf("已切换对话并还原 %d 个文件", res.FilesRestored+res.FilesRemoved))
+		} else {
+			m.addSuccess("已切换对话（文件已与目标快照一致）")
+		}
+	case res.NoticeAdded:
+		// <workspace_state> 消息已由 reseed 渲染成一条 blockNotice，这里只补浮层提醒。
+		m.addWarn("已切换对话（文件未回退，差异已告知模型）")
+	default:
+		if before {
+			m.addSuccess("已回退到该消息之前，可直接编辑并重新发送")
+		} else {
+			m.addSuccess("已切换分支")
+		}
 	}
 	m.paletteIndex = 0
 	m.layout()
-	return nil
-}
-
-type forkSummaryDoneMsg struct {
-	entry   string
-	summary string
-	err     error
-	editor  string
-	before  bool
+	return m.refreshProject(true)
 }
 
 func (m *Model) cmdFork(args string) tea.Cmd {
@@ -593,51 +679,8 @@ func (m *Model) cmdFork(args string) tea.Cmd {
 	}
 	entry := fields[0]
 	note := strings.TrimSpace(strings.TrimPrefix(args, entry))
-	if m.cfg.BranchSummary.Enabled && !m.cfg.BranchSummary.SkipPrompt {
-		return m.confirmForkWithSummary(entry, note)
-	}
-	return m.performFork(entry)
-}
-
-// confirmForkWithSummary 在回退前询问是否总结离开的分支，默认不调用 LLM。
-func (m *Model) confirmForkWithSummary(entry, note string) tea.Cmd {
-	items := []pickerItem{
-		{label: "No", desc: "直接切换分支", value: false},
-		{label: "Yes", desc: "先把离开的分支压缩成摘要", value: true},
-	}
-	m.picker = newPicker("总结离开的分支?", items, func(m *Model, item pickerItem) tea.Cmd {
-		if !item.value.(bool) {
-			return m.performFork(entry)
-		}
-		return m.startForkSummary(entry, note)
-	})
-	return nil
-}
-
-func (m *Model) performFork(entry string) tea.Cmd {
-	if err := m.cfg.Agent.Fork(entry); err != nil {
-		m.addError(err.Error())
-		return nil
-	}
-	m.blocks = nil
-	m.queue = m.cfg.Agent.QueueState()
-	m.current = nil
-	m.historyBuf = ""
-	m.lastAssistant = ""
-	m.reseed()
-	m.addSuccess(fmt.Sprintf("forked at %s (%d messages)", entry, len(m.cfg.Agent.Messages())))
-	return nil
-}
-
-func (m *Model) startForkSummary(entry, note string) tea.Cmd {
-	m.status = "summarizing branch"
-	m.finishCurrent()
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		summary, err := m.cfg.Agent.ForkSummary(ctx, entry, note)
-		return forkSummaryDoneMsg{entry: entry, summary: summary, err: err}
-	}
+	plan := m.cfg.Agent.PlanRewind(entry, false)
+	return m.promptRewind(entry, false, "", note, plan)
 }
 
 func (m *Model) cmdCompact(note string) tea.Cmd {
@@ -731,6 +774,8 @@ func (m *Model) applyReload(result ReloadResult) {
 	m.cfg.Agents = result.Agents
 	m.cfg.Models = result.Models
 	m.cfg.BranchSummary = result.BranchSummary
+	m.checkpointEnabled = result.CheckpointEnabled
+	m.cfg.CheckpointEnabled = result.CheckpointEnabled
 	m.cfg.MCP = result.MCP
 	if result.Keymap != nil {
 		m.keymap = result.Keymap
@@ -989,6 +1034,9 @@ func entryLabel(entry session.Entry) string {
 		}
 		role := string(entry.Message.Role)
 		if text := entry.Message.Text(); text != "" {
+			if strings.HasPrefix(strings.TrimSpace(text), workspaceTag) {
+				return "[" + workspaceNoticeTx + "]"
+			}
 			return role + ": " + truncate(firstLine(text), 60)
 		}
 		if calls := entry.Message.ToolCalls(); len(calls) > 0 {

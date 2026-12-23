@@ -177,6 +177,7 @@ func run() error {
 				ReserveTokens:    cfg.Compaction.ReserveTokens,
 				KeepRecentTokens: cfg.Compaction.KeepRecentTokens,
 			})
+			ag.ConfigureWorkspace(cwd, cfg.Checkpoint.Enabled)
 
 			var sess agent.Session
 			if resume {
@@ -387,6 +388,7 @@ func run() error {
 					ReserveTokens:    nextCfg.Compaction.ReserveTokens,
 					KeepRecentTokens: nextCfg.Compaction.KeepRecentTokens,
 				})
+				ag.ConfigureWorkspace(cwd, nextCfg.Checkpoint.Enabled)
 
 				nextUI, uiWarnings := config.LoadTUI(home)
 				result.UI = nextUI
@@ -409,6 +411,7 @@ func run() error {
 				result.Agents = nextAgents
 				result.Models = tuiModelChoices(modelChoices)
 				result.BranchSummary = nextCfg.BranchSummary
+				result.CheckpointEnabled = nextCfg.Checkpoint.Enabled
 
 				err = ag.UpdateTools(func() (*tools.Registry, string, error) {
 					builtins = buildBuiltins(model.SupportsImages)
@@ -432,19 +435,20 @@ func run() error {
 			}
 
 			tuiCfg := tui.Config{
-				Version:        version,
-				Model:          model.ModelID,
-				Provider:       model.Provider,
-				Cwd:            cwd,
-				Home:           home,
-				UserHome:       userHome,
-				ContextWindow:  model.ContextWindow,
-				Cost:           model.Cost,
-				SupportsImages: model.SupportsImages,
-				UI:             uiCfg,
-				BranchSummary:  cfg.BranchSummary,
-				Models:         tuiModelChoices(modelChoices),
-				SwitchModel:    switchModel,
+				Version:           version,
+				Model:             model.ModelID,
+				Provider:          model.Provider,
+				Cwd:               cwd,
+				Home:              home,
+				UserHome:          userHome,
+				ContextWindow:     model.ContextWindow,
+				Cost:              model.Cost,
+				SupportsImages:    model.SupportsImages,
+				UI:                uiCfg,
+				BranchSummary:     cfg.BranchSummary,
+				CheckpointEnabled: cfg.Checkpoint.Enabled,
+				Models:            tuiModelChoices(modelChoices),
+				SwitchModel:       switchModel,
 				SetDefaultModel: func(selector string) error {
 					if models == nil {
 						return errors.New("no model catalog")
@@ -466,6 +470,14 @@ func run() error {
 					}
 					// 之后切换模型时 SetModel 会用这个值重置思考等级。
 					cfg.ThinkingLevel = level
+					return nil
+				},
+				SetCheckpointEnabled: func(enabled bool) error {
+					if err := config.SaveCheckpointEnabled(home, enabled); err != nil {
+						return err
+					}
+					cfg.Checkpoint.Enabled = enabled
+					ag.ConfigureWorkspace(cwd, enabled)
 					return nil
 				},
 				Agent:         ag,

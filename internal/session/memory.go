@@ -94,6 +94,20 @@ func (m *Memory) AppendSessionInfo(name string) error {
 	return nil
 }
 
+// AppendFileCheckpoint 为指定消息条目记录一份工作区快照；不改变当前 leaf 和上下文。
+func (m *Memory) AppendFileCheckpoint(targetID string, details map[string]any) error {
+	entry := Entry{
+		Type:      EntryFileCheckpoint,
+		ID:        newEntryID(),
+		ParentID:  nil,
+		Timestamp: now(),
+		TargetID:  targetID,
+		Details:   details,
+	}
+	m.entries = append(m.entries, entry)
+	return nil
+}
+
 func (m *Memory) AppendLabel(targetID, label string) error {
 	entry := Entry{
 		Type:      EntryLabel,

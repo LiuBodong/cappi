@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/checkpoint"
 	"github.com/LiuBodong/cappi/internal/compact"
 	"github.com/LiuBodong/cappi/internal/session"
 	"github.com/LiuBodong/cappi/internal/tools"
@@ -20,6 +21,7 @@ import (
 type Session interface {
 	AppendMessage(ai.Message) error
 	AppendModelChange(provider, model string) error
+	AppendFileCheckpoint(targetID string, details map[string]any) error
 	AppendSessionInfo(name string) error
 	AppendLabel(targetID, label string) error
 	Context() []ai.Message
@@ -113,6 +115,13 @@ type Agent struct {
 	// 因此统一用 statsMu 保护。
 	statsMu sync.Mutex
 	usage   ai.Usage
+
+	// 工作区文件快照：默认关闭（避免测试等调用方在真实 git 仓库写内部 ref），
+	// 由主程序通过 ConfigureWorkspace 开启。
+	cwd               string
+	checkpointEnabled bool
+	ckptStore         *checkpoint.Store
+	ckptStoreKey      string
 }
 
 func New(provider ai.Provider, registry *tools.Registry, system string, maxTokens, maxTurns int) *Agent {
@@ -283,6 +292,8 @@ func (a *Agent) AttachSession(sess Session) {
 		_ = a.sess.Close()
 	}
 	a.sess = sess
+	a.ckptStore = nil
+	a.ckptStoreKey = ""
 	if sess != nil {
 		a.history = sess.Context()
 	} else {
@@ -781,9 +792,13 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 		a.emit(AgentEnd{Messages: a.history, Err: err})
 	}()
 
+	beforeCommit, beforeErr := a.captureBeforeUser(ctx)
 	a.history = append(a.history, user)
 	if err := a.persist(user); err != nil {
 		return ai.Message{}, err
+	}
+	if a.sess != nil {
+		a.recordUserCheckpoint(a.sess.LeafID(), beforeCommit, beforeErr)
 	}
 	a.refreshContextTokens()
 
@@ -873,6 +888,7 @@ func (a *Agent) RunMessage(ctx context.Context, user ai.Message) (final ai.Messa
 		if err != nil {
 			return ai.Message{}, err
 		}
+		a.recordToolsCheckpoint(ctx)
 		for _, result := range results {
 			a.emit(ToolEnd{
 				Call:     result.Call,
@@ -921,13 +937,18 @@ func (a *Agent) AppendUserBash(command, output string, isError bool) error {
 		IsError:    isError,
 		Timestamp:  now,
 	}
+	beforeCommit, beforeErr := a.captureBeforeUser(context.Background())
 	if err := a.persist(callMsg); err != nil {
 		return err
+	}
+	if a.sess != nil {
+		a.recordUserCheckpoint(a.sess.LeafID(), beforeCommit, beforeErr)
 	}
 	if err := a.persist(resultMsg); err != nil {
 		return err
 	}
 	a.history = append(a.history, callMsg, resultMsg)
+	a.recordToolsCheckpoint(context.Background())
 	a.refreshContextTokens()
 	return nil
 }

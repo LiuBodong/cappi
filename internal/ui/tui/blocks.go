@@ -155,7 +155,10 @@ const (
 	// interruptTag 是取消时写进会话的消息标签，界面只显示 interruptText。
 	interruptTag  = "<user_interrupt>"
 	interruptText = "用户取消"
-	canceledText  = "已取消"
+	// workspaceTag 与 agent.WorkspaceTag 对应：对话回退了但文件未回退时写给模型的上下文提示。
+	workspaceTag      = "<workspace_state>"
+	workspaceNoticeTx = "文件未随对话回退，当前磁盘差异已告知模型"
+	canceledText      = "已取消"
 )
 
 func (m *Model) renderBlock(b *block) string {

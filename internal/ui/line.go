@@ -292,12 +292,16 @@ func (l *Line) handleFork(input string) {
 		return
 	}
 	id := fields[1]
-	if err := l.cfg.Agent.Fork(id); err != nil {
+	res, err := l.cfg.Agent.Rewind(context.Background(), agent.RewindRequest{EntryID: id, RestoreFiles: false})
+	if err != nil {
 		fmt.Fprintf(l.out, "✗ %v\n", err)
 		fmt.Fprintln(l.out)
 		return
 	}
 	fmt.Fprintf(l.out, "forked at %s (%d messages)\n", id, len(l.cfg.Agent.Messages()))
+	if res.NoticeAdded {
+		fmt.Fprintln(l.out, "注意：文件未随对话回退，当前磁盘差异已写入模型上下文。")
+	}
 	fmt.Fprintln(l.out)
 }
 
