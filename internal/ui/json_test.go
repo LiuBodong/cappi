@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 func TestJSONEvents(t *testing.T) {

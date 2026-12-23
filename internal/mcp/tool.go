@@ -12,8 +12,8 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"cappi/internal/ai"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 type adapter struct {

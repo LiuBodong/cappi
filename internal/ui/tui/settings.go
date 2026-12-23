@@ -6,7 +6,7 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/config"
 )
 
 type settingRowKind int

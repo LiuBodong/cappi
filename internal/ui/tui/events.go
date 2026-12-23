@@ -10,8 +10,8 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 // eventBatchLimit 限制单次消息里携带的事件数，避免一批过大又卡住界面。

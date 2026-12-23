@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 func TestBuild(t *testing.T) {

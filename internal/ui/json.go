@@ -5,8 +5,8 @@ import (
 	"io"
 	"sync"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 // JSON 输出 JSONL 事件。Emit 会被 agent 主循环和并行工具 goroutine

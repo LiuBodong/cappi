@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/config"
 )
 
 const (

@@ -6,7 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func (m *Model) reseed() {

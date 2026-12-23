@@ -13,10 +13,10 @@ import (
 	glamouransi "charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/session"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 func TestRenderUserBlockFillsWidth(t *testing.T) {

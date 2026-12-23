@@ -13,7 +13,7 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 func clipboardOutput(timeout time.Duration, name string, args ...string) ([]byte, error) {

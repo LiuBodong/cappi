@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/tools"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

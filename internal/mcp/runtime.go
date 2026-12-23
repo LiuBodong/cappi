@@ -18,7 +18,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 type server struct {

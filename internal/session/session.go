@@ -16,7 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 const (

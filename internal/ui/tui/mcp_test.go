@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"cappi/internal/mcp"
+	"github.com/LiuBodong/cappi/internal/mcp"
 )
 
 func TestMCPPickerTogglesSelectedServer(t *testing.T) {

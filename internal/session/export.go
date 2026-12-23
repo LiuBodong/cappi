@@ -15,7 +15,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 // ReadEntries 读取并校验一个会话文件，返回 header 与全部条目。

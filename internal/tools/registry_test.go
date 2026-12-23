@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 type sleepTool struct {

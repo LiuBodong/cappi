@@ -13,10 +13,10 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/prompt"
-	"cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/prompt"
+	"github.com/LiuBodong/cappi/internal/session"
 )
 
 type compactDoneMsg struct {

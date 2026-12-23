@@ -5,9 +5,9 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/agent"
-	"cappi/internal/config"
-	"cappi/internal/prompt"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/prompt"
 )
 
 func testModel(t *testing.T, cfg Config) *Model {

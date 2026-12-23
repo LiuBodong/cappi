@@ -7,8 +7,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"cappi/internal/mcp"
-	"cappi/internal/prompt"
+	"github.com/LiuBodong/cappi/internal/mcp"
+	"github.com/LiuBodong/cappi/internal/prompt"
 )
 
 func TestFooterRows(t *testing.T) {

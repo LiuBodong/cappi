@@ -15,16 +15,16 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/ai/openai"
-	"cappi/internal/config"
-	"cappi/internal/mcp"
-	"cappi/internal/prompt"
-	"cappi/internal/session"
-	"cappi/internal/tools"
-	"cappi/internal/ui"
-	"cappi/internal/ui/tui"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai/openai"
+	"github.com/LiuBodong/cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/mcp"
+	"github.com/LiuBodong/cappi/internal/prompt"
+	"github.com/LiuBodong/cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/ui"
+	"github.com/LiuBodong/cappi/internal/ui/tui"
 )
 
 var version = "0.3.3"

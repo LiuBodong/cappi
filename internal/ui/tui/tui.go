@@ -13,11 +13,11 @@ import (
 	"charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/config"
-	"cappi/internal/mcp"
-	"cappi/internal/prompt"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/mcp"
+	"github.com/LiuBodong/cappi/internal/prompt"
 )
 
 // doubleEscapeWindow 是“空输入时双击 Esc 打开对话树”的判定窗口。

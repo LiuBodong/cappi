@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 // ModelInfo 是写入系统提示词的当前模型信息。

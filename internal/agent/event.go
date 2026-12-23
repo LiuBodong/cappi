@@ -3,8 +3,8 @@ package agent
 import (
 	"time"
 
-	"cappi/internal/ai"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 type Event interface{ event() }

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func TestToMessagesKeepsUserImages(t *testing.T) {

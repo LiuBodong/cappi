@@ -6,8 +6,8 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/config"
-	"cappi/internal/prompt"
+	"github.com/LiuBodong/cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/prompt"
 )
 
 func TestReloadAppliesEverything(t *testing.T) {

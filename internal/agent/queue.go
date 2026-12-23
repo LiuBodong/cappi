@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 // QueueMode 控制一次消费多少条排队消息。默认 all。

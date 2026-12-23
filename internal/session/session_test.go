@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func textMessage(role ai.Role, text string) ai.Message {

@@ -3,7 +3,7 @@ package session
 import (
 	"os"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 // Memory 是不落盘的会话，用于 --no-session 和测试。

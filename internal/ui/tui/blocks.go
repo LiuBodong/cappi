@@ -10,8 +10,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"cappi/internal/ai"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 type blockKind int

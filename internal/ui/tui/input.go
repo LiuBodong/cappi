@@ -8,9 +8,9 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 // trackEscape 记录一次 Esc。canDouble 表示当前没有需要取消的内容；

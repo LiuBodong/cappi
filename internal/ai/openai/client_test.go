@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func sseServer(t *testing.T, chunks []string) *httptest.Server {

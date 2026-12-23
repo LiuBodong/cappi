@@ -9,8 +9,8 @@ import (
 	"charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"cappi/internal/ai"
-	"cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/session"
 )
 
 // treeFilter 是会话树的视图过滤，与 pi 的 ctrl+d/t/u/l/a 对应。

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/session"
 )
 
 func testInfos() []session.Info {

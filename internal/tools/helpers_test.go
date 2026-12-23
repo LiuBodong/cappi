@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func testCall(name, args string) ai.ToolCall {

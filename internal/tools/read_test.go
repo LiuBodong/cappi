@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func writeTestFile(t *testing.T, dir, name, content string) {

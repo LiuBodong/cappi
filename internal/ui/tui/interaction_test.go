@@ -13,11 +13,11 @@ import (
 	"charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/config"
-	"cappi/internal/session"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 type blockingProvider struct {

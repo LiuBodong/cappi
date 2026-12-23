@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/agent"
 )
 
 // 工具进度来自并行工具 goroutine，Emit 必须能在并发下产生完整的 JSONL 行。

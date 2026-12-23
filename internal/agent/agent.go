@@ -11,10 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"cappi/internal/ai"
-	"cappi/internal/compact"
-	"cappi/internal/session"
-	"cappi/internal/tools"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/compact"
+	"github.com/LiuBodong/cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/tools"
 )
 
 type Session interface {

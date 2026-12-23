@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func TestJSONQueueAndProgressEvents(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"cappi/internal/config"
-	"cappi/internal/mcp"
+	"github.com/LiuBodong/cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/mcp"
 )
 
 func newMCPCommand() *cobra.Command {

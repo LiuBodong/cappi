@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	"cappi/internal/config"
+	"github.com/LiuBodong/cappi/internal/config"
 )
 
 func TestModelNameInPromptSettingNotifiesCallback(t *testing.T) {

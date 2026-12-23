@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"cappi/internal/agent"
-	"cappi/internal/ai"
-	"cappi/internal/mcp"
-	"cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/agent"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/mcp"
+	"github.com/LiuBodong/cappi/internal/session"
 )
 
 type ModelChoice struct {

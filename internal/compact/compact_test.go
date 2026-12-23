@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"cappi/internal/ai"
-	"cappi/internal/session"
+	"github.com/LiuBodong/cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/session"
 )
 
 type fakeProvider struct {

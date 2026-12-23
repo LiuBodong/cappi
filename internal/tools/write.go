@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 var writeSchema = json.RawMessage(`{

@@ -1,4 +1,4 @@
-module cappi
+module github.com/LiuBodong/cappi
 
 go 1.26.0
 

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func TestForkPersistsLeafAfterReopen(t *testing.T) {

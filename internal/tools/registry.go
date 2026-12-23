@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 type Partial struct {

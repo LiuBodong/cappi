@@ -9,7 +9,7 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"cappi/internal/ai"
+	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 func TestOutgoingMessageMergesPendingImages(t *testing.T) {
