@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,7 +29,26 @@ import (
 	"github.com/LiuBodong/cappi/internal/ui/tui"
 )
 
-var version = "0.3.3"
+// version 默认 "dev"，发布构建由 -ldflags "-X main.version=..." 覆盖。
+var version = "dev"
+
+// Go 本地 VCS 构建写入的伪版本号带 yyyymmddhhmmss 时间戳，不当作正式模块版本展示。
+var pseudoVersionPattern = regexp.MustCompile(`[.-]20\d{12}-`)
+
+// effectiveVersion 优先使用 ldflags 注入的版本；未注入时（如 go install ...@版本）
+// 回退到 Go 构建信息里的干净模块版本（vX.Y.Z 等 tag 版本）；伪版本号或本地开发构建统一显示 dev。
+func effectiveVersion(injected, moduleVersion string) string {
+	if injected != "" && injected != "dev" {
+		return strings.TrimPrefix(injected, "v")
+	}
+	if strings.HasPrefix(moduleVersion, "v") && !pseudoVersionPattern.MatchString(moduleVersion) {
+		return strings.TrimPrefix(moduleVersion, "v")
+	}
+	if injected != "" {
+		return injected
+	}
+	return "dev"
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -40,6 +61,12 @@ func main() {
 }
 
 func run() error {
+	moduleVersion := ""
+	if info, ok := debug.ReadBuildInfo(); ok {
+		moduleVersion = info.Main.Version
+	}
+	version = effectiveVersion(version, moduleVersion)
+
 	var (
 		printMode       bool
 		modelID         string

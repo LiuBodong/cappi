@@ -9,11 +9,11 @@ project(cappi LANGUAGES NONE)
 
 find_program(GO_EXECUTABLE NAMES go REQUIRED)
 
-# 版本号：优先用 -DCAPPI_VERSION=x.y.z，其次 git tag，最后留空沿用 main.go 默认值
+# 版本号：优先用 -DCAPPI_VERSION=x.y.z，其次 git describe --tags --always --dirty，最后留空沿用 main.go 默认 dev
 set(CAPPI_VERSION "" CACHE STRING "注入 main.version 的版本号（默认取 git tag）")
 if(NOT CAPPI_VERSION)
   execute_process(
-    COMMAND git describe --tags --abbrev=0
+    COMMAND git describe --tags --always --dirty
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     OUTPUT_VARIABLE _cappi_tag
     OUTPUT_STRIP_TRAILING_WHITESPACE

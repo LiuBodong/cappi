@@ -4,7 +4,7 @@
 
 ## 构建
 
-需要 Go 1.26+。三种方式任选其一，产物都叫 `cappi`，编译参数一致（`CGO_ENABLED=0`、`-s -w`，有 git tag 时自动注入版本号）。
+需要 Go 1.26+。三种方式任选其一，产物都叫 `cappi`，编译参数一致（`CGO_ENABLED=0`、`-s -w`）。版本号按以下规则注入：正好在 git tag 上编译时注入去掉 `v` 的版本号；偏离 tag 时注入 `git describe --tags --always --dirty` 的结果（带提交数和短哈希，有未提交改动时带 `-dirty`）。直接用 `go build`（不加 ldflags）编译时版本显示 `dev`；用 `go install github.com/LiuBodong/cappi/cmd/cappi@latest` 安装时会自动从 Go 构建信息读取对应模块版本。
 
 **直接编译**（产物在仓库根目录）
 

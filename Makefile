@@ -4,8 +4,8 @@ GO      ?= go
 BIN     ?= cappi
 PKG     := ./cmd/cappi
 
-# 优先取最近的 git tag（去掉前缀 v）；没有 tag 时留空，退回 main.go 里的默认版本号
-VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+# 版本取 git describe --tags --always --dirty（去掉前缀 v）：在 tag 上为 x.y.z，偏离 tag 带提交数与短哈希，未提交带 -dirty；取不到回退 main.go 的 dev
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//')
 LDFLAGS := -s -w $(if $(VERSION),-X main.version=$(VERSION))
 
 .PHONY: all build test install snapshot clean
