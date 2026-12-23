@@ -97,3 +97,18 @@ func TestSaveTUIRoundTrip(t *testing.T) {
 		t.Fatalf("round trip = %+v", got)
 	}
 }
+
+func TestLoadTUIIgnoresRemovedExtensionSegmentKeys(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"footerSegments":{"extensionStatuses":true,"extensionSegments":true,"cwd":false}}`
+	if err := os.WriteFile(filepath.Join(dir, "tui.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, warnings := LoadTUI(dir)
+	if len(warnings) != 0 {
+		t.Fatalf("legacy extension keys should be ignored without warnings: %v", warnings)
+	}
+	if cfg.FooterSegments.Cwd {
+		t.Fatal("other footerSegments fields should still apply normally")
+	}
+}

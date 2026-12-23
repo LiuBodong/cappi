@@ -105,3 +105,16 @@ func TestCheckpointSettingSyncsOnReload(t *testing.T) {
 		t.Fatal("applyReload should sync checkpointEnabled from reloaded config.json")
 	}
 }
+
+func TestFooterSettingsDoNotExposeUnimplementedExtensionToggles(t *testing.T) {
+	m := testModel(t, Config{})
+	pages := m.settingPages()
+	var labels []string
+	for _, row := range pages[2].rows {
+		labels = append(labels, row.label)
+	}
+	joined := strings.Join(labels, "|")
+	if strings.Contains(joined, "扩展状态行") || strings.Contains(joined, "扩展片段") {
+		t.Fatalf("no-op extension toggles should be removed from footer settings: %s", joined)
+	}
+}

@@ -43,8 +43,6 @@ type FooterSegments struct {
 	Tokens                 bool `json:"tokens"`
 	Cost                   bool `json:"cost"`
 	LiveTPS                bool `json:"liveTps"`
-	ExtensionStatuses      bool `json:"extensionStatuses"`
-	ExtensionSegments      bool `json:"extensionSegments"`
 	CapitalizeProviderName bool `json:"capitalizeProviderName"`
 	NerdIconSpacing        bool `json:"nerdIconSpacing"`
 }
@@ -91,8 +89,6 @@ func DefaultTUIConfig() TUIConfig {
 			Tokens:                 true,
 			Cost:                   true,
 			LiveTPS:                true,
-			ExtensionStatuses:      true,
-			ExtensionSegments:      true,
 			CapitalizeProviderName: true,
 			NerdIconSpacing:        false,
 		},

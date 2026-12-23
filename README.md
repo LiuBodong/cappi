@@ -2,8 +2,6 @@
 
 一个极简的终端编码智能体：读文件、改文件、跑命令，循环到任务完成。
 
-设计文档见 [DESIGN.md](DESIGN.md)，功能补齐计划见 [PLAN.md](PLAN.md)。
-
 ## 构建
 
 需要 Go 1.26+。三种方式任选其一，产物都叫 `cappi`，编译参数一致（`CGO_ENABLED=0`、`-s -w`，有 git tag 时自动注入版本号）。
@@ -234,7 +232,7 @@ MiMo 开启深度思考后，`temperature` 和 `top_p` 会被服务端强制成�
 }
 ```
 
-斜杠命令：`/help`、`/new`（`/clear`）、`/model`、`/think`、`/session`、`/sessions`、`/resume`、`/tree`、`/fork <id>`、`/compact`、`/skills`、`/skill:<name>`、`/reload`、`/name`、`/copy`、`/settings`、`/export [path]`、`/import <path>`、`/clone`、`/hotkeys`、`/quit`。
+斜杠命令：`/help`、`/new`（`/clear`）、`/model`、`/think`、`/session`、`/sessions`、`/resume`、`/tree`、`/fork <id>`、`/compact`、`/mcp`、`/skills`、`/skill:<name>`、`/reload`、`/name`、`/copy`、`/settings`、`/export [path]`、`/import <path>`、`/clone`、`/hotkeys`、`/quit`（`/exit`）。
 
 `/reload` 把磁盘上的状态整个重新加载一遍：`config.json`、`models.json`、`tui.json`、`keybindings.json`、AGENTS.md、技能，以及 MCP 配置（重新连接所有服务）。当前模型保持不变，只刷新它的参数；每个来源出错时会保留旧值并给出警告。回合运行中不能重载，先按 `Esc` 中断。
 
@@ -287,7 +285,6 @@ MCP 服务可以给模型提供额外的工具和资源。cappi 支持通过 std
     "gitBranch": true, "gitStatus": true, "gitCommit": false,
     "runtime": true, "context": true, "contextBar": true,
     "tokens": true, "cost": true, "liveTps": true,
-    "extensionStatuses": true, "extensionSegments": true,
     "capitalizeProviderName": true, "nerdIconSpacing": false
   },
   "telemetry": {

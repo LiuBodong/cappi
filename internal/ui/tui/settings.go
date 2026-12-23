@@ -119,8 +119,6 @@ func (m *Model) settingPages() []settingPage {
 		segment("成本", func() bool { return ui.FooterSegments.Cost }, func(v bool) { ui.FooterSegments.Cost = v }),
 		segment("实时速度", func() bool { return ui.FooterSegments.LiveTPS }, func(v bool) { ui.FooterSegments.LiveTPS = v }),
 		{kind: settingHeading, label: "其他"},
-		segment("扩展状态行", func() bool { return ui.FooterSegments.ExtensionStatuses }, func(v bool) { ui.FooterSegments.ExtensionStatuses = v }),
-		segment("扩展片段", func() bool { return ui.FooterSegments.ExtensionSegments }, func(v bool) { ui.FooterSegments.ExtensionSegments = v }),
 		segment("Provider 首字母大写", func() bool { return ui.FooterSegments.CapitalizeProviderName }, func(v bool) { ui.FooterSegments.CapitalizeProviderName = v }),
 		segment("Nerd 图标后加空格", func() bool { return ui.FooterSegments.NerdIconSpacing }, func(v bool) { ui.FooterSegments.NerdIconSpacing = v }),
 	}}
