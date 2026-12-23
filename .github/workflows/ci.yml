@@ -1,0 +1,59 @@
+'on':
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+name: CI
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: 检查 gofmt
+        run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "以下文件未通过 gofmt："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet 与 race 测试
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: 交叉编译所有发布目标（linux/darwin × amd64/arm64）
+        run: |
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /tmp/cappi-darwin-arm64 ./cmd/cappi
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o /tmp/cappi-darwin-amd64 ./cmd/cappi
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/cappi-linux-arm64 ./cmd/cappi
+
+      - name: Makefile 构建与版本注入验证
+        run: |
+          make BIN=/tmp/cappi-make VERSION=ci-make-check
+          test "$(/tmp/cappi-make --version)" = "cappi ci-make-check"
+
+      - name: CMake 构建、版本注入与 test target 冒烟
+        run: |
+          cmake -B build -DCAPPI_VERSION=ci-cmake-check
+          cmake --build build
+          test "$(./build/cappi --version)" = "cappi ci-cmake-check"
+          cmake --build build --target test

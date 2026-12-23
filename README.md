@@ -324,7 +324,6 @@ MCP 服务可以给模型提供额外的工具和资源。cappi 支持通过 std
   ```
 
 
-
 ## 图片
 
 模型声明 `input: ["text","image"]` 时：
@@ -365,8 +364,29 @@ go test -race ./...
 
 ## 发布
 
+发布和持续集成由 GitHub Actions 自动完成，无需本地执行正式发布命令，也不需要额外配置个人 Token：
+
+- **CI**（`.github/workflows/ci.yml`）：推送到 `main` 或发起 PR 时自动运行 `gofmt` 检查、`go vet`、`go test -race ./...`，交叉编译全部四个发布目标，并验证 Makefile 与 CMake 的版本注入和测试入口。
+- **Release**（`.github/workflows/release.yml`）：推送 `v` 开头的 tag 时先跑测试门禁，通过后由 GoReleaser 自动创建 GitHub Release 并上传产物。工作流已声明 `permissions: contents: write`，用仓库自带的 `GITHUB_TOKEN` 即可。
+
+发布一个新版本的步骤（在本仓库 `main` 分支且本地代码已推送到 GitHub 的前提下）：
+
 ```bash
-goreleaser release --clean
+# 版本号不要带 v 以外的拼写差异，工作流用 ldflags 注入去掉 v 后的版本号
+git tag -a v0.4.0 -m "release: v0.4.0"
+git push origin v0.4.0
 ```
 
-产物是 linux/darwin × amd64/arm64 的单文件二进制。
+推送后打开 GitHub 仓库的 **Actions → Release** 页面查看进度，产物出现在 **Releases** 页面。
+
+产物是 linux/darwin × amd64/arm64 四个平台的 `cappi_<版本>_<os>_<arch>.tar.gz`（单文件二进制 `cappi`）和 `checksums.txt`。
+
+想发版前在本地预览四个平台的打包结果（不创建 Release、不联网上传，需要本机装有 GoReleaser v2），运行：
+
+```bash
+goreleaser release --snapshot --clean
+# 或者用 Makefile 封装好的入口：
+make snapshot
+```
+
+产物在 `dist/` 目录下，预览完用 `make clean` 清理（会连同根目录 `cappi` 和 `build/` 一起删除）。
