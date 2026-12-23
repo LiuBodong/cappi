@@ -72,15 +72,15 @@ func (t *Write) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (R
 		return ErrorResult("write: %v", err), nil
 	}
 
+	unlock := lockFile(path)
+	defer unlock()
+
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
 
-	unlock := lockFile(path)
-	defer unlock()
-
-	if err := os.WriteFile(path, []byte(args.Content), mode); err != nil {
+	if err := writeFileAtomic(path, []byte(args.Content), mode); err != nil {
 		return ErrorResult("write: %v", err), nil
 	}
 	return Result{

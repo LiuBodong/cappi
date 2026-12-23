@@ -150,7 +150,7 @@ func (t *Edit) Run(ctx context.Context, call ai.ToolCall, out func(Partial)) (Re
 	if hasBOM {
 		outData = append([]byte{0xEF, 0xBB, 0xBF}, outData...)
 	}
-	if err := os.WriteFile(path, outData, info.Mode().Perm()); err != nil {
+	if err := writeFileAtomic(path, outData, info.Mode().Perm()); err != nil {
 		return ErrorResult("edit: %v", err), nil
 	}
 
