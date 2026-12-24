@@ -54,7 +54,6 @@ func (m *Model) commands() []command {
 		{name: "model", usage: "/model [selector]", desc: "查看或切换模型", run: (*Model).cmdModel},
 		{name: "think", usage: "/think [level]", desc: "查看或切换思考等级", run: (*Model).cmdThink},
 		{name: "session", usage: "/session", desc: "当前会话信息", run: (*Model).cmdSession},
-		{name: "sessions", usage: "/sessions", desc: "列出当前目录的会话", run: (*Model).cmdSessions},
 		{name: "resume", usage: "/resume", desc: "恢复一个会话", run: (*Model).cmdResume},
 		{name: "tree", usage: "/tree", desc: "显示会话树", run: (*Model).cmdTree},
 		{name: "fork", usage: "/fork <id>", desc: "从指定条目开新分支", run: (*Model).cmdFork},
@@ -291,32 +290,6 @@ func (m *Model) cmdSession(string) tea.Cmd {
 			"tokens", usage.Input, usage.Output, usage.CacheRead, usage.Total))
 	} else {
 		b.WriteString(fmt.Sprintf("%-6s unavailable\n", "tokens"))
-	}
-	m.addInfo(strings.TrimRight(b.String(), "\n"))
-	return nil
-}
-
-func (m *Model) cmdSessions(string) tea.Cmd {
-	infos, err := session.List(m.cfg.Home, m.cfg.Cwd)
-	if err != nil {
-		m.addError(err.Error())
-		return nil
-	}
-	if len(infos) == 0 {
-		m.addWarn("no sessions")
-		return nil
-	}
-	current := m.cfg.Agent.SessionID()
-	var b strings.Builder
-	b.WriteString(m.theme.Accent.Bold(true).Render("会话"))
-	b.WriteString("\n")
-	for _, info := range infos {
-		marker := " "
-		if info.ID == current {
-			marker = "*"
-		}
-		b.WriteString(fmt.Sprintf("%s %s  %d messages  %s\n",
-			marker, info.ID, info.Messages, info.Modified.Local().Format("2006-01-02 15:04")))
 	}
 	m.addInfo(strings.TrimRight(b.String(), "\n"))
 	return nil

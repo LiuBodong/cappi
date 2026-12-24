@@ -186,7 +186,7 @@ MiMo 开启深度思考后，`temperature` 和 `top_p` 会被服务端强制成�
 ./cappi --session <id>           # 继续指定会话
 ./cappi --session-id <id>        # 同上
 ./cappi --fork                   # 把当前/最近会话分叉成新会话
-./cappi --resume                 # 编号选择会话
+./cappi --resume                 # 上下键选择要恢复的会话
 ./cappi --no-session             # 不落盘
 ```
 
@@ -232,7 +232,7 @@ MiMo 开启深度思考后，`temperature` 和 `top_p` 会被服务端强制成�
 }
 ```
 
-斜杠命令：`/help`、`/new`（`/clear`）、`/model`、`/think`、`/session`、`/sessions`、`/resume`、`/tree`、`/fork <id>`、`/compact`、`/mcp`、`/skills`、`/skill:<name>`、`/reload`、`/name`、`/copy`、`/settings`、`/export [path]`、`/import <path>`、`/clone`、`/hotkeys`、`/quit`（`/exit`）。
+斜杠命令：`/help`、`/new`（`/clear`）、`/model`、`/think`、`/session`、`/resume`、`/tree`、`/fork <id>`、`/compact`、`/mcp`、`/skills`、`/skill:<name>`、`/reload`、`/name`、`/copy`、`/settings`、`/export [path]`、`/import <path>`、`/clone`、`/hotkeys`、`/quit`（`/exit`）。
 
 `/reload` 把磁盘上的状态整个重新加载一遍：`config.json`、`models.json`、`tui.json`、`keybindings.json`、AGENTS.md、技能，以及 MCP 配置（重新连接所有服务）。当前模型保持不变，只刷新它的参数；每个来源出错时会保留旧值并给出警告。回合运行中不能重载，先按 `Esc` 中断。
 
