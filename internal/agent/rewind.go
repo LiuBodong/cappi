@@ -64,6 +64,8 @@ func (a *Agent) captureBeforeUser(ctx context.Context) (string, error) {
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	// 每轮用户消息前重新探测：运行中 git init 或移除 .git 都能立刻生效。
+	store.Refresh()
 	if ok, _ := store.Available(sctx); !ok {
 		return "", nil
 	}

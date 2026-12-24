@@ -209,3 +209,33 @@ func TestSnapshotEmptyRepoWithoutHeadAndSubdirectoryCwd(t *testing.T) {
 		t.Fatalf("subdirectory store root = %q, want %q", s.Root(), dir)
 	}
 }
+
+func TestStoreRedetectsGitRepoChanges(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s := New(dir, "s1")
+
+	// 启动时不是 git 仓库：探测失败不缓存。
+	if ok, reason := s.Available(ctx); ok || reason == "" {
+		t.Fatalf("expected unavailable before git init, got ok=%v reason=%q", ok, reason)
+	}
+	runGit(t, dir, "init", "-q")
+	if ok, reason := s.Available(ctx); !ok {
+		t.Fatalf("store should detect git repo after init without rebuild: %s", reason)
+	}
+	if s.Root() != dir {
+		t.Fatalf("Root() = %q, want %q", s.Root(), dir)
+	}
+
+	// 成功结果会缓存；移除 .git 后需要 Refresh 才会重新探测并失败。
+	if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.Available(ctx); !ok {
+		t.Fatal("successful detection should stay cached until Refresh")
+	}
+	s.Refresh()
+	if ok, reason := s.Available(ctx); ok || reason == "" {
+		t.Fatalf("Refresh should re-detect missing git dir, got ok=%v reason=%q", ok, reason)
+	}
+}

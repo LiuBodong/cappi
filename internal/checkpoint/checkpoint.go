@@ -56,11 +56,26 @@ func (s *Store) Root() string {
 	return s.root
 }
 
+// Refresh 丢弃已缓存的探测结果，让下一次操作重新检查当前目录是否是可用的 git 工作区。
+// 用于 /reload、切换会话，以及每轮用户消息前重新探测。
+func (s *Store) Refresh() {
+	s.checked = false
+	s.avail = false
+	s.root = ""
+	s.realIdx = ""
+	s.reason = ""
+}
+
 func (s *Store) check(ctx context.Context) {
 	if s.checked {
 		return
 	}
-	s.checked = true
+	// 只有探测成功才缓存；探测失败不缓存，这样运行中 git init 后
+	// 无需重启或重建 Store，下一次操作就会自动生效。
+	s.avail = false
+	s.root = ""
+	s.realIdx = ""
+	s.reason = ""
 	if _, err := exec.LookPath("git"); err != nil {
 		s.reason = "未安装 git，无法创建文件快照"
 		return
@@ -87,6 +102,7 @@ func (s *Store) check(ctx context.Context) {
 		}
 	}
 	s.avail = true
+	s.checked = true
 }
 
 // Available 返回当前目录是否支持 git 快照；不支持时返回原因。

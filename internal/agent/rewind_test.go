@@ -274,3 +274,59 @@ func TestRewindNonGitDegradesWithContextNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkspaceDetectionFollowsGitLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	provider := &scriptedProvider{replies: []ai.Message{
+		assistantText("first"),
+		assistantText("second"),
+		assistantText("third"),
+	}}
+	ag := New(provider, tools.NewRegistry(), "sys", 100, 10)
+	ag.ConfigureWorkspace(dir, true)
+	sess := session.NewMemory()
+	ag.AttachSession(sess)
+	defer ag.Close()
+	ctx := context.Background()
+
+	checkpointCount := func() int {
+		n := 0
+		for _, e := range sess.Entries() {
+			if e.Type == session.EntryFileCheckpoint {
+				n++
+			}
+		}
+		return n
+	}
+
+	if _, err := ag.Run(ctx, "before git init"); err != nil {
+		t.Fatal(err)
+	}
+	if got := checkpointCount(); got != 0 {
+		t.Fatalf("non-git dir should not record checkpoint, got %d", got)
+	}
+
+	// 运行中 git init 后，下一条用户消息前应重新探测并开始记录快照。
+	cmd := exec.Command("git", "init", "-q")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if _, err := ag.Run(ctx, "after git init"); err != nil {
+		t.Fatal(err)
+	}
+	if got := checkpointCount(); got != 1 {
+		t.Fatalf("expected checkpoint after git init, got %d", got)
+	}
+
+	// 运行中移除 .git 后，下一条消息前也会重新探测，不再写入新快照记录。
+	if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ag.Run(ctx, "after removing git dir"); err != nil {
+		t.Fatal(err)
+	}
+	if got := checkpointCount(); got != 1 {
+		t.Fatalf("removed git dir should not record new checkpoint, got %d", got)
+	}
+}
