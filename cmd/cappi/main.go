@@ -203,6 +203,7 @@ func run() error {
 				ContextWindow:    model.ContextWindow,
 				ReserveTokens:    cfg.Compaction.ReserveTokens,
 				KeepRecentTokens: cfg.Compaction.KeepRecentTokens,
+				TriggerRatio:     cfg.Compaction.TriggerRatio,
 			})
 			ag.ConfigureWorkspace(cwd, cfg.Checkpoint.Enabled)
 
@@ -414,6 +415,7 @@ func run() error {
 					ContextWindow:    applyModel.ContextWindow,
 					ReserveTokens:    nextCfg.Compaction.ReserveTokens,
 					KeepRecentTokens: nextCfg.Compaction.KeepRecentTokens,
+					TriggerRatio:     nextCfg.Compaction.TriggerRatio,
 				})
 				ag.ConfigureWorkspace(cwd, nextCfg.Checkpoint.Enabled)
 

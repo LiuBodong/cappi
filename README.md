@@ -75,7 +75,8 @@ cmake --install build        # 可选：装到 ~/.local/bin（--prefix 可改）
   "compaction": {
     "enabled": true,
     "reserveTokens": 16384,
-    "keepRecentTokens": 20000
+    "keepRecentTokens": 20000,
+    "triggerRatio": 0.75
   },
   "branchSummary": {
     "enabled": true,
@@ -86,6 +87,8 @@ cmake --install build        # 可选：装到 ~/.local/bin（--prefix 可改）
   }
 }
 ```
+
+上下文压缩在每一轮请求前检查：当估算的上下文 token 超过「`contextWindow * triggerRatio`」与「`contextWindow - reserveTokens`」两者中较小的那个时触发（先到为准）。`triggerRatio` 默认 `0.75`，可填 `0<ratio<1` 的小数。
 
 ### 请求参数与兼容配置
 

@@ -16,6 +16,7 @@ type Options struct {
 	ContextWindow    int
 	ReserveTokens    int
 	KeepRecentTokens int
+	TriggerRatio     float64
 	UsageInput       int
 	UsageMessages    int
 	Note             string
@@ -40,10 +41,28 @@ func Maybe(ctx context.Context, provider ai.Provider, sess Session, opts Options
 		return Result{}, nil
 	}
 	tokens := estimateContext(sess.Context(), opts.UsageInput, opts.UsageMessages)
-	if tokens <= opts.ContextWindow-opts.ReserveTokens {
+	if tokens <= TriggerThreshold(opts.ContextWindow, opts.ReserveTokens, opts.TriggerRatio) {
 		return Result{TokensBefore: tokens}, nil
 	}
 	return Compact(ctx, provider, sess, opts)
+}
+
+// TriggerThreshold 返回自动压缩的触发阈值：上下文窗口的 TriggerRatio 比例
+// 与「窗口 - ReserveTokens」两者取小，先到为准。
+func TriggerThreshold(contextWindow, reserveTokens int, ratio float64) int {
+	if contextWindow <= 0 {
+		return 0
+	}
+	threshold := contextWindow - reserveTokens
+	if ratio > 0 && ratio < 1 {
+		if limit := int(float64(contextWindow) * ratio); limit < threshold {
+			threshold = limit
+		}
+	}
+	if threshold < 0 {
+		threshold = 0
+	}
+	return threshold
 }
 
 func Compact(ctx context.Context, provider ai.Provider, sess Session, opts Options) (Result, error) {

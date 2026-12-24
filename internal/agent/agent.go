@@ -46,6 +46,7 @@ type Compaction struct {
 	ContextWindow    int
 	ReserveTokens    int
 	KeepRecentTokens int
+	TriggerRatio     float64
 }
 
 type CompactResult struct {
@@ -85,6 +86,7 @@ type Agent struct {
 	contextWindow    int
 	reserveTokens    int
 	keepRecentTokens int
+	compactRatio     float64
 	compactNoGain    int
 	lastInput        int
 	lastRequestLen   int
@@ -273,6 +275,7 @@ func (a *Agent) ConfigureCompaction(cfg Compaction) {
 	a.contextWindow = cfg.ContextWindow
 	a.reserveTokens = cfg.ReserveTokens
 	a.keepRecentTokens = cfg.KeepRecentTokens
+	a.compactRatio = cfg.TriggerRatio
 	if a.contextWindow <= 0 {
 		a.contextWindow = 128000
 	}
@@ -281,6 +284,9 @@ func (a *Agent) ConfigureCompaction(cfg Compaction) {
 	}
 	if a.keepRecentTokens <= 0 {
 		a.keepRecentTokens = 20000
+	}
+	if a.compactRatio <= 0 || a.compactRatio >= 1 {
+		a.compactRatio = 0.75
 	}
 }
 
@@ -711,6 +717,7 @@ func (a *Agent) compactLocked(ctx context.Context, note string) (CompactResult, 
 		ContextWindow:    a.contextWindow,
 		ReserveTokens:    a.reserveTokens,
 		KeepRecentTokens: a.keepRecentTokens,
+		TriggerRatio:     a.compactRatio,
 		UsageInput:       a.lastInput,
 		UsageMessages:    a.lastRequestLen,
 		Note:             note,
@@ -1012,6 +1019,7 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 		ContextWindow:    a.contextWindow,
 		ReserveTokens:    a.reserveTokens,
 		KeepRecentTokens: a.keepRecentTokens,
+		TriggerRatio:     a.compactRatio,
 		UsageInput:       a.lastInput,
 		UsageMessages:    a.lastRequestLen,
 	})
@@ -1025,8 +1033,8 @@ func (a *Agent) maybeCompact(ctx context.Context) error {
 		a.refreshContextTokens()
 		a.compactNoGain = 0
 		a.emit(Notice{Text: fmt.Sprintf("compacted context: %d -> %d tokens", result.TokensBefore, result.TokensAfter)})
-		if result.TokensAfter > a.contextWindow-a.reserveTokens {
-			a.emit(Notice{Text: "context still exceeds the window after compaction; consider /new or a larger context model"})
+		if threshold := compact.TriggerThreshold(a.contextWindow, a.reserveTokens, a.compactRatio); result.TokensAfter > threshold {
+			a.emit(Notice{Text: "context still exceeds the compaction threshold; consider /new or a larger context model"})
 		}
 		return nil
 	}

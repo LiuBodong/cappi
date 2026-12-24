@@ -47,9 +47,10 @@ type Model struct {
 }
 
 type Compaction struct {
-	Enabled          bool `json:"enabled"`
-	ReserveTokens    int  `json:"reserveTokens"`
-	KeepRecentTokens int  `json:"keepRecentTokens"`
+	Enabled          bool    `json:"enabled"`
+	ReserveTokens    int     `json:"reserveTokens"`
+	KeepRecentTokens int     `json:"keepRecentTokens"`
+	TriggerRatio     float64 `json:"triggerRatio"`
 }
 
 func Defaults() Config {
@@ -70,6 +71,7 @@ func Defaults() Config {
 			Enabled:          true,
 			ReserveTokens:    16384,
 			KeepRecentTokens: 20000,
+			TriggerRatio:     0.75,
 		},
 		BranchSummary: BranchSummary{
 			Enabled:    true,

@@ -208,3 +208,48 @@ func TestEstimateContextUsesUsage(t *testing.T) {
 		t.Fatalf("estimate = %d", got)
 	}
 }
+
+func TestTriggerThresholdUsesSmallerLimit(t *testing.T) {
+	// 75% of 100000 = 75000 < 100000-16384 = 83616。
+	if got := TriggerThreshold(100000, 16384, 0.75); got != 75000 {
+		t.Fatalf("ratio limit should win: got %d, want 75000", got)
+	}
+	// 保留阈值 10000-8000 = 2000 < 75% of 10000 = 7500。
+	if got := TriggerThreshold(10000, 8000, 0.75); got != 2000 {
+		t.Fatalf("reserve limit should win: got %d, want 2000", got)
+	}
+	// 未配置比例时只使用保留阈值。
+	if got := TriggerThreshold(10000, 2000, 0); got != 8000 {
+		t.Fatalf("ratio disabled: got %d, want 8000", got)
+	}
+}
+
+func TestMaybeTriggerRatioEarlierThanReserve(t *testing.T) {
+	texts := []string{longText("u1"), longText("a1"), longText("u2"), longText("a2"), longText("u3"), longText("a3")}
+	// 估算约 200+ tokens：5 条长消息各约 37 token，共 ~225。
+	// 保留阈值 1000-10=990，但 50% 比例阈值是 500，尚未触发。
+	provider := &fakeProvider{summary: "SUMMARY"}
+	sess := testSession(t, texts...)
+	result, err := Maybe(context.Background(), provider, sess, Options{
+		ContextWindow: 1000, ReserveTokens: 10, KeepRecentTokens: 2, TriggerRatio: 0.5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Compacted || len(provider.requests) != 0 {
+		t.Fatalf("below ratio threshold should not compact: result=%+v requests=%d", result, len(provider.requests))
+	}
+
+	// 20% 阈值（200）低于估算 token，应在达到保留阈值之前触发压缩。
+	provider = &fakeProvider{summary: "SUMMARY"}
+	sess = testSession(t, texts...)
+	result, err = Maybe(context.Background(), provider, sess, Options{
+		ContextWindow: 1000, ReserveTokens: 10, KeepRecentTokens: 2, TriggerRatio: 0.2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Compacted || len(provider.requests) != 1 {
+		t.Fatalf("ratio threshold should trigger compact: result=%+v requests=%d", result, len(provider.requests))
+	}
+}
