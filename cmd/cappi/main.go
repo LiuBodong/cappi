@@ -682,7 +682,12 @@ func resumeInteractive(home, cwd string) (agent.Session, error) {
 		fmt.Fprintln(os.Stderr, "no sessions")
 		return session.NewManager(home, cwd)
 	}
-	info, err := pickSession(infos, os.Stdin, os.Stdout)
+	var info *session.Info
+	if isTTY(os.Stdin) && isTTY(os.Stdout) {
+		info, err = tui.PickSession(infos)
+	} else {
+		info, err = pickSession(infos, os.Stdin, os.Stdout)
+	}
 	if err != nil {
 		return nil, err
 	}
