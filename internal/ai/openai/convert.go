@@ -5,17 +5,14 @@ import (
 	"fmt"
 	"strings"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/shared"
-
 	"github.com/LiuBodong/cappi/internal/ai"
 )
 
 // toMessages 把内部消息映射成 Chat Completions 消息。
-func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnion {
-	msgs := make([]oai.ChatCompletionMessageParamUnion, 0, len(req.Messages)+1)
+func toMessages(req ai.Request, cfg Config) []map[string]any {
+	msgs := make([]map[string]any, 0, len(req.Messages)+1)
 	if req.System != "" {
-		msgs = append(msgs, oai.SystemMessage(req.System))
+		msgs = append(msgs, map[string]any{"role": "system", "content": req.System})
 	}
 
 	// Chat Completions 的 tool 消息只接受文本片段。
@@ -25,14 +22,12 @@ func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnio
 		if len(pendingImages) == 0 {
 			return
 		}
-		parts := make([]oai.ChatCompletionContentPartUnionParam, 0, len(pendingImages)+1)
-		parts = append(parts, oai.ChatCompletionContentPartUnionParam{
-			OfText: &oai.ChatCompletionContentPartTextParam{Text: "[Image from the tool result above]"},
-		})
+		parts := make([]map[string]any, 0, len(pendingImages)+1)
+		parts = append(parts, map[string]any{"type": "text", "text": "[Image from the tool result above]"})
 		for _, img := range pendingImages {
 			parts = append(parts, imagePart(img))
 		}
-		msgs = append(msgs, oai.UserMessage(parts))
+		msgs = append(msgs, map[string]any{"role": "user", "content": parts})
 		pendingImages = nil
 	}
 
@@ -55,69 +50,63 @@ func toMessages(req ai.Request, cfg Config) []oai.ChatCompletionMessageParamUnio
 }
 
 // userMessage 把用户消息里的图片块转成 image_url 片段，纯图片消息只保留图片。
-func userMessage(m ai.Message) oai.ChatCompletionMessageParamUnion {
+func userMessage(m ai.Message) map[string]any {
 	images := m.Images()
 	if len(images) == 0 {
-		return oai.UserMessage(m.Text())
+		return map[string]any{"role": "user", "content": m.Text()}
 	}
-	parts := make([]oai.ChatCompletionContentPartUnionParam, 0, len(images)+1)
+	parts := make([]map[string]any, 0, len(images)+1)
 	if text := m.Text(); text != "" {
-		parts = append(parts, oai.ChatCompletionContentPartUnionParam{
-			OfText: &oai.ChatCompletionContentPartTextParam{Text: text},
-		})
+		parts = append(parts, map[string]any{"type": "text", "text": text})
 	}
 	for _, img := range images {
 		parts = append(parts, imagePart(img))
 	}
-	return oai.UserMessage(parts)
+	return map[string]any{"role": "user", "content": parts}
 }
 
-func imagePart(img ai.Image) oai.ChatCompletionContentPartUnionParam {
-	return oai.ChatCompletionContentPartUnionParam{
-		OfImageURL: &oai.ChatCompletionContentPartImageParam{
-			ImageURL: oai.ChatCompletionContentPartImageImageURLParam{
-				URL: "data:" + img.MIMEType + ";base64," + img.Data,
-			},
-		},
+func imagePart(img ai.Image) map[string]any {
+	return map[string]any{
+		"type":      "image_url",
+		"image_url": map[string]any{"url": "data:" + img.MIMEType + ";base64," + img.Data},
 	}
 }
 
-func assistantMessage(m ai.Message, nonNullContent bool) oai.ChatCompletionMessageParamUnion {
+func assistantMessage(m ai.Message, nonNullContent bool) map[string]any {
 	calls := m.ToolCalls()
 	reasoningField, reasoningText := reasoningReplay(m)
+	msg := map[string]any{"role": "assistant"}
 	if len(calls) == 0 {
 		if reasoningField == "" {
-			return oai.AssistantMessage(m.Text())
+			msg["content"] = m.Text()
+			return msg
 		}
-		param := oai.ChatCompletionAssistantMessageParam{}
 		if text := m.Text(); text != "" {
-			param.Content = oai.ChatCompletionAssistantMessageParamContentUnion{OfString: oai.String(text)}
+			msg["content"] = text
 		}
-		param.SetExtraFields(map[string]any{reasoningField: reasoningText})
-		return oai.ChatCompletionMessageParamUnion{OfAssistant: &param}
+		msg[reasoningField] = reasoningText
+		return msg
 	}
 
-	param := oai.ChatCompletionAssistantMessageParam{
-		ToolCalls: make([]oai.ChatCompletionMessageToolCallUnionParam, 0, len(calls)),
-	}
 	if text := m.Text(); text != "" || nonNullContent {
-		param.Content = oai.ChatCompletionAssistantMessageParamContentUnion{OfString: oai.String(text)}
+		msg["content"] = text
 	}
 	if reasoningField != "" {
-		param.SetExtraFields(map[string]any{reasoningField: reasoningText})
+		msg[reasoningField] = reasoningText
 	}
+	toolCalls := make([]map[string]any, 0, len(calls))
 	for _, call := range calls {
-		param.ToolCalls = append(param.ToolCalls, oai.ChatCompletionMessageToolCallUnionParam{
-			OfFunction: &oai.ChatCompletionMessageFunctionToolCallParam{
-				ID: call.ID,
-				Function: oai.ChatCompletionMessageFunctionToolCallFunctionParam{
-					Name:      call.Name,
-					Arguments: string(call.Arguments),
-				},
+		toolCalls = append(toolCalls, map[string]any{
+			"id":   call.ID,
+			"type": "function",
+			"function": map[string]any{
+				"name":      call.Name,
+				"arguments": string(call.Arguments),
 			},
 		})
 	}
-	return oai.ChatCompletionMessageParamUnion{OfAssistant: &param}
+	msg["tool_calls"] = toolCalls
+	return msg
 }
 
 // reasoningReplay 汇总 thinking 块，返回服务端原先使用的字段名和拼接后的思维链文本。
@@ -151,34 +140,35 @@ func isReasoningField(name string) bool {
 	return false
 }
 
-func toolMessage(m ai.Message, withName bool) oai.ChatCompletionMessageParamUnion {
-	param := oai.ChatCompletionToolMessageParam{
-		ToolCallID: m.ToolCallID,
-		Content:    oai.ChatCompletionToolMessageParamContentUnion{OfString: oai.String(m.Text())},
+func toolMessage(m ai.Message, withName bool) map[string]any {
+	msg := map[string]any{
+		"role":         "tool",
+		"tool_call_id": m.ToolCallID,
+		"content":      m.Text(),
 	}
 	if withName && m.ToolName != "" {
-		param.SetExtraFields(map[string]any{"name": m.ToolName})
+		msg["name"] = m.ToolName
 	}
-	return oai.ChatCompletionMessageParamUnion{OfTool: &param}
+	return msg
 }
 
-func toTools(decls []ai.ToolDeclaration) ([]oai.ChatCompletionToolUnionParam, error) {
-	tools := make([]oai.ChatCompletionToolUnionParam, 0, len(decls))
+func toTools(decls []ai.ToolDeclaration) ([]map[string]any, error) {
+	tools := make([]map[string]any, 0, len(decls))
 	for _, decl := range decls {
-		var params shared.FunctionParameters
+		fn := map[string]any{
+			"name":        decl.Name,
+			"description": decl.Description,
+		}
 		if len(decl.Parameters) > 0 {
+			var params map[string]any
 			if err := json.Unmarshal(decl.Parameters, &params); err != nil {
 				return nil, fmt.Errorf("tool %s: invalid schema: %w", decl.Name, err)
 			}
+			fn["parameters"] = params
 		}
-		tools = append(tools, oai.ChatCompletionToolUnionParam{
-			OfFunction: &oai.ChatCompletionFunctionToolParam{
-				Function: shared.FunctionDefinitionParam{
-					Name:        decl.Name,
-					Description: oai.String(decl.Description),
-					Parameters:  params,
-				},
-			},
+		tools = append(tools, map[string]any{
+			"type":     "function",
+			"function": fn,
 		})
 	}
 	return tools, nil
